@@ -155,7 +155,9 @@ fn cache_key_store() -> MasterKeyStore {
     #[cfg(test)]
     {
         static TEST_BACKEND: LazyLock<Arc<dyn crate::common::keyring_store::MasterKeyBackend>> =
-            LazyLock::new(|| Arc::new(crate::common::keyring_store::InMemoryKeyringBackend::default()));
+            LazyLock::new(|| {
+                Arc::new(crate::common::keyring_store::InMemoryKeyringBackend::default())
+            });
         MasterKeyStore::with_backend(Arc::clone(&*TEST_BACKEND))
     }
     #[cfg(not(test))]
@@ -1331,7 +1333,10 @@ mod tests {
         let loaded = load_threads_cache(&paths, "u123");
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].preview, secret_text);
+        #[allow(
+            clippy::let_underscore_must_use,
+            reason = "best-effort test temp dir cleanup"
+        )]
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

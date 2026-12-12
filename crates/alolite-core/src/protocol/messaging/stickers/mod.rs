@@ -419,21 +419,20 @@ async fn fetch_sticker_catalog_raw(s: &Session) -> Result<Vec<(StickerPackInfo, 
                     if exceeded {
                         catalog.inline_data.unwrap_or_default()
                     } else {
-                        let json_text = if raw_bytes.len() >= 2
-                            && raw_bytes[0] == 0x1f
-                            && raw_bytes[1] == 0x8b
-                        {
-                            let mut gz = flate2::read::GzDecoder::new(&raw_bytes[..])
-                                .take((MAX_STICKER_CATALOG_BYTES + 1) as u64);
-                            let mut out = Vec::new();
-                            gz.read_to_end(&mut out)?;
-                            if out.len() > MAX_STICKER_CATALOG_BYTES {
-                                anyhow::bail!("sticker catalog gzip exceeds size limit");
-                            }
-                            String::from_utf8(out)?
-                        } else {
-                            String::from_utf8_lossy(&raw_bytes).into_owned()
-                        };
+                        let json_text =
+                            if raw_bytes.len() >= 2 && raw_bytes[0] == 0x1f && raw_bytes[1] == 0x8b
+                            {
+                                let mut gz = flate2::read::GzDecoder::new(&raw_bytes[..])
+                                    .take((MAX_STICKER_CATALOG_BYTES + 1) as u64);
+                                let mut out = Vec::new();
+                                gz.read_to_end(&mut out)?;
+                                if out.len() > MAX_STICKER_CATALOG_BYTES {
+                                    anyhow::bail!("sticker catalog gzip exceeds size limit");
+                                }
+                                String::from_utf8(out)?
+                            } else {
+                                String::from_utf8_lossy(&raw_bytes).into_owned()
+                            };
                         serde_json::from_str(&json_text)
                             .ok()
                             .or(catalog.inline_data)

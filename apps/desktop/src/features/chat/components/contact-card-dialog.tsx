@@ -44,7 +44,7 @@ function saveIncludePhonePref(value: boolean) {
 export function filterShareableContacts(threads: readonly Thread[], query: string): Thread[] {
   const q = query.trim();
   return threads
-    .filter((t) => !t.presentation?.hidden && !t.is_group && !isCloudThread(t))
+    .filter((t) => !t.presentation.hidden && !t.is_group && !isCloudThread(t))
     .filter(
       (t) =>
         !q ||

@@ -1,3 +1,4 @@
+import { BANK_ACCOUNT_RE } from "@/shared/lib/saved-bank-cards.constants";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
@@ -26,11 +27,7 @@ import {
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { ScrollArea } from "@/shared/ui/scroll-area";
-import {
-  BANK_ACCOUNT_RE,
-  loadSavedBankCards,
-  saveSavedBankCards,
-} from "@/shared/lib/saved-bank-cards";
+import { loadSavedBankCards, saveSavedBankCards } from "@/shared/lib/saved-bank-cards";
 import { useAuthStore, useUIStore } from "@/stores";
 
 interface BankCatalogEntry {
@@ -200,8 +197,6 @@ const VIETNAM_BANKS: readonly BankCatalogEntry[] = [
   { shortName: "VietinBank", fullName: "Ngân hàng TMCP Công thương Việt Nam", bin: "970415" },
   { shortName: "VPBank", fullName: "Ngân hàng TMCP Việt Nam Thịnh Vượng", bin: "970432" },
 ];
-
-
 
 interface BankCardDialogProps {
   open: boolean;

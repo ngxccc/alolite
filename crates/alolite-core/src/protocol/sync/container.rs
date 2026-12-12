@@ -135,13 +135,14 @@ pub async fn fetch_sync_v2_messages(s: &Session, url: &str) -> Result<Vec<Parsed
     }
 
     let bytes = read_bounded_response(resp, MAX_SYNC_CONTAINER_BYTES).await?;
-    let decoder = zstd::stream::read::Decoder::new(std::io::Cursor::new(&bytes)).map_err(|err| {
-        TypedCoreError::with_reason(
-            CoreErrorCode::Protocol,
-            CoreErrorReason::SyncContainerDecompressFailed,
-            format!("Sync v2 container decompression init failed (zprotoSync2): {err}"),
-        )
-    })?;
+    let decoder =
+        zstd::stream::read::Decoder::new(std::io::Cursor::new(&bytes)).map_err(|err| {
+            TypedCoreError::with_reason(
+                CoreErrorCode::Protocol,
+                CoreErrorReason::SyncContainerDecompressFailed,
+                format!("Sync v2 container decompression init failed (zprotoSync2): {err}"),
+            )
+        })?;
     let mut decompressed = Vec::new();
     decoder
         .take((MAX_SYNC_V2_DECOMPRESSED_BYTES + 1) as u64)

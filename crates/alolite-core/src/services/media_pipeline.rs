@@ -454,6 +454,10 @@ impl MediaDownloadPipeline {
 
     fn media_http_client(&self) -> &reqwest::Client {
         self.http_client.get_or_init(|| {
+            #[allow(
+                clippy::expect_used,
+                reason = "static reqwest client builder config is infallible"
+            )]
             build_ssrf_safe_client(None, MAX_REDIRECTS)
                 .expect("failed to build SSRF-safe media HTTP client")
         })
@@ -1120,5 +1124,4 @@ mod tests {
         assert!(validate_media_url("https://localhost./secret").is_err());
         assert!(validate_media_url("https://[::ffff:127.0.0.1]/secret").is_err());
     }
-
 }

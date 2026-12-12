@@ -94,7 +94,9 @@ impl HiddenPinPolicy {
         Ok(Self::hash_md5_hex(trimmed))
     }
 
-    pub fn hash_local_salted(raw_pin: &str) -> Result<String, crate::common::error::TypedCoreError> {
+    pub fn hash_local_salted(
+        raw_pin: &str,
+    ) -> Result<String, crate::common::error::TypedCoreError> {
         let trimmed = raw_pin.trim();
         if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
             return Err(crate::common::error::TypedCoreError::with_reason(
@@ -104,7 +106,7 @@ impl HiddenPinPolicy {
             ));
         }
         let mut salt = [0u8; 16];
-        getrandom::fill(&mut salt).map_err(|_| {
+        getrandom::fill(&mut salt).map_err(|_err| {
             crate::common::error::TypedCoreError::with_reason(
                 crate::common::error::CoreErrorCode::Storage,
                 crate::common::error::CoreErrorReason::HiddenPinSaveFailed,
@@ -127,7 +129,8 @@ impl HiddenPinPolicy {
         let trimmed = raw_pin.trim();
         if let Some(rest) = stored.strip_prefix("v2$") {
             let mut parts = rest.split('$');
-            let (Some(salt_hex), Some(digest_hex), None) = (parts.next(), parts.next(), parts.next())
+            let (Some(salt_hex), Some(digest_hex), None) =
+                (parts.next(), parts.next(), parts.next())
             else {
                 return false;
             };
@@ -141,13 +144,15 @@ impl HiddenPinPolicy {
         stored.as_bytes().ct_eq(candidate.as_bytes()).into()
     }
 
+    #[allow(clippy::expect_used, reason = "HMAC-SHA256 accepts keys of any length")]
     fn stretch_pin_hmac(salt: &[u8; 16], pin: &str) -> [u8; 32] {
         use hmac::{Hmac, KeyInit, Mac};
         use sha2::Sha256;
         type HmacSha256 = Hmac<Sha256>;
         // 100,000-round PBKDF2-like HMAC-SHA256 stretching raises brute-force cost on 4-digit PINs.
         let mut state = [0u8; 32];
-        let mut mac = HmacSha256::new_from_slice(pin.as_bytes()).expect("HMAC accepts any key size");
+        let mut mac =
+            HmacSha256::new_from_slice(pin.as_bytes()).expect("HMAC accepts any key size");
         mac.update(salt);
         mac.update(b"alolite-hidden-pin-v2");
         state.copy_from_slice(&mac.finalize().into_bytes());
@@ -166,7 +171,7 @@ impl HiddenPinPolicy {
             return None;
         }
         let mut out = [0u8; 16];
-        for (i, chunk) in hex.as_bytes().chunks_exact(2).enumerate() {
+        for (i, chunk) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let hi = (chunk[0] as char).to_digit(16)?;
             let lo = (chunk[1] as char).to_digit(16)?;
             out[i] = ((hi << 4) | lo) as u8;
@@ -735,5 +740,4 @@ mod tests {
         assert!(!HiddenPinPolicy::verify(&h1, "4321"));
         assert!(!HiddenPinPolicy::verify("v2$bad$hash", "1234"));
     }
-
 }

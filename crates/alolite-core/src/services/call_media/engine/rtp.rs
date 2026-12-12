@@ -106,12 +106,11 @@ pub(super) async fn select_relay_with_echo<T: MediaTransport>(
     let encoded = echo_pkt.encode();
     let mut expected_relays = std::collections::HashSet::new();
     for r in relays {
-        let parsed = r
-            .ip
-            .parse::<IpAddr>()
-            .ok()
-            .map(|ip| SocketAddr::new(ip, r.port))
-            .or_else(|| format!("{}:{}", r.ip, r.port).parse::<SocketAddr>().ok());
+        let parsed =
+            r.ip.parse::<IpAddr>()
+                .ok()
+                .map(|ip| SocketAddr::new(ip, r.port))
+                .or_else(|| format!("{}:{}", r.ip, r.port).parse::<SocketAddr>().ok());
         if let Some(addr) = parsed {
             if !is_allowed_remote_addr(addr) {
                 crate::logger::log_error(

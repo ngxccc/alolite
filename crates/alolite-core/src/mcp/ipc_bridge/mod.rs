@@ -50,9 +50,7 @@ fn verify_peer_uid(peer_uid: u32, expected_uid: u32) -> std::io::Result<()> {
     if peer_uid != expected_uid {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            format!(
-                "rejected Unix IPC peer with uid {peer_uid} (expected uid {expected_uid})"
-            ),
+            format!("rejected Unix IPC peer with uid {peer_uid} (expected uid {expected_uid})"),
         ));
     }
     Ok(())
@@ -169,7 +167,7 @@ impl PlatformListener {
     ) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
         use tokio::net::windows::named_pipe::ServerOptions;
         use windows::core::w;
-        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows::Win32::Foundation::{LocalFree, HLOCAL};
         use windows::Win32::Security::Authorization::{
             ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
         };
@@ -185,7 +183,9 @@ impl PlatformListener {
                 &mut sd,
                 None,
             )
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e.to_string()))?;
+            .map_err(|e| {
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, e.to_string())
+            })?;
         }
         struct SdGuard(PSECURITY_DESCRIPTOR);
         impl Drop for SdGuard {
@@ -210,7 +210,12 @@ impl PlatformListener {
         }
         opts.reject_remote_clients(true);
         // SAFETY: `sa` and its security descriptor remain valid for the duration of the syscall.
-        unsafe { opts.create_with_security_attributes_raw(pipe_name, (&mut sa as *mut SECURITY_ATTRIBUTES).cast()) }
+        unsafe {
+            opts.create_with_security_attributes_raw(
+                pipe_name,
+                (&mut sa as *mut SECURITY_ATTRIBUTES).cast(),
+            )
+        }
     }
 
     fn bind(endpoint: &IpcEndpoint) -> Result<Self> {

@@ -93,10 +93,11 @@ describe("BankPickerField dropdown collapse behavior", () => {
 describe("filterShareableContacts", () => {
   it("excludes groups and cloud threads and matches Vietnamese diacritic-folded names", () => {
     const sample = [
-      { id: "u1", name: "Ngọc Dev", is_group: false },
-      { id: "g1", name: "Nhóm Dev", is_group: true },
-      { id: "cloud", name: "Cloud của tôi", is_group: false },
-      { id: "u2", name: "Anh Huy", is_group: false },
+      { id: "u1", name: "Ngọc Dev", is_group: false, presentation: { hidden: false } },
+      { id: "g1", name: "Nhóm Dev", is_group: true, presentation: { hidden: false } },
+      { id: "cloud", name: "Cloud của tôi", is_group: false, presentation: { hidden: false } },
+      { id: "u2", name: "Anh Huy", is_group: false, presentation: { hidden: false } },
+      { id: "u3", name: "Ẩn", is_group: false, presentation: { hidden: true } },
     ] as unknown as Parameters<typeof filterShareableContacts>[0];
 
     expect(filterShareableContacts(sample, "").map((t) => t.id)).toEqual(["u2", "u1"]);

@@ -29,7 +29,7 @@ pub struct DownloadRequest<'a> {
 
 pub fn validate_release_download_url(raw_url: &str) -> Result<(), String> {
     let parsed = reqwest::Url::parse(raw_url)
-        .map_err(|_| "URL tải gói cập nhật không hợp lệ".to_string())?;
+        .map_err(|_err| "URL tải gói cập nhật không hợp lệ".to_string())?;
     if parsed.scheme() != "https" {
         return Err("Chỉ cho phép tải gói cập nhật qua HTTPS".into());
     }
@@ -46,7 +46,9 @@ pub fn validate_release_download_url(raw_url: &str) -> Result<(), String> {
         _ => false,
     };
     if !allowed {
-        return Err(format!("Từ chối tải gói cập nhật từ máy chủ không tin cậy: {host_lower}"));
+        return Err(format!(
+            "Từ chối tải gói cập nhật từ máy chủ không tin cậy: {host_lower}"
+        ));
     }
     Ok(())
 }
@@ -175,6 +177,8 @@ mod tests {
             "https://github.com/attacker/alolite/releases/download/v0.6.3/AloLite.AppImage"
         )
         .is_err());
-        assert!(validate_release_download_url("https://evil.example.com/AloLite.AppImage").is_err());
+        assert!(
+            validate_release_download_url("https://evil.example.com/AloLite.AppImage").is_err()
+        );
     }
 }

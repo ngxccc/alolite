@@ -519,8 +519,7 @@ fn resolve_private_tools_dir() -> Result<PathBuf, String> {
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .unwrap_or_else(env::temp_dir);
     let dir = base.join("alolite-xtask").join("appimage-tools");
-    fs::create_dir_all(&dir)
-        .map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
+    fs::create_dir_all(&dir).map_err(|err| format!("failed to create {}: {err}", dir.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

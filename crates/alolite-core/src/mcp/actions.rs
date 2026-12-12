@@ -55,7 +55,8 @@ impl SlidingWindowLimiter {
 
 fn send_message_limiter() -> &'static SlidingWindowLimiter {
     static LIMITER: OnceLock<SlidingWindowLimiter> = OnceLock::new();
-    LIMITER.get_or_init(|| SlidingWindowLimiter::new(MAX_SEND_MESSAGE_PER_MINUTE, RATE_LIMIT_WINDOW))
+    LIMITER
+        .get_or_init(|| SlidingWindowLimiter::new(MAX_SEND_MESSAGE_PER_MINUTE, RATE_LIMIT_WINDOW))
 }
 
 fn mutating_action_limiter() -> &'static SlidingWindowLimiter {
@@ -736,12 +737,7 @@ mod tests {
         }
         let limiter = SlidingWindowLimiter::new(100, RATE_LIMIT_WINDOW);
         let res = configure_autoreply_with_limiter(
-            &backend,
-            "add",
-            "overflow",
-            "reply",
-            "contains",
-            &limiter,
+            &backend, "add", "overflow", "reply", "contains", &limiter,
         )
         .await;
         assert!(matches!(res, Err(ActionError::InvalidInput(msg)) if msg.contains("max 50 rules")));
@@ -754,8 +750,16 @@ mod tests {
     async fn send_message_enforces_per_minute_rate_limit() {
         let backend = FakeBackend::default();
         let limiter = SlidingWindowLimiter::new(2, RATE_LIMIT_WINDOW);
-        assert!(send_message_with_limiter(&backend, "u_1", "a", false, &limiter).await.is_ok());
-        assert!(send_message_with_limiter(&backend, "u_1", "b", false, &limiter).await.is_ok());
+        assert!(
+            send_message_with_limiter(&backend, "u_1", "a", false, &limiter)
+                .await
+                .is_ok()
+        );
+        assert!(
+            send_message_with_limiter(&backend, "u_1", "b", false, &limiter)
+                .await
+                .is_ok()
+        );
         let err = send_message_with_limiter(&backend, "u_1", "c", false, &limiter)
             .await
             .err()
@@ -773,8 +777,15 @@ mod tests {
         let limiter = SlidingWindowLimiter::new(2, Duration::from_secs(60));
         let t0 = Instant::now();
         assert!(limiter.check_and_record(t0).is_ok());
-        assert!(limiter.check_and_record(t0 + Duration::from_secs(1)).is_ok());
-        assert_eq!(limiter.check_and_record(t0 + Duration::from_secs(2)), Err(2));
-        assert!(limiter.check_and_record(t0 + Duration::from_secs(60)).is_ok());
+        assert!(limiter
+            .check_and_record(t0 + Duration::from_secs(1))
+            .is_ok());
+        assert_eq!(
+            limiter.check_and_record(t0 + Duration::from_secs(2)),
+            Err(2)
+        );
+        assert!(limiter
+            .check_and_record(t0 + Duration::from_secs(60))
+            .is_ok());
     }
 }

@@ -989,11 +989,7 @@ impl CoreEngine {
         if !rules.iter().any(|r| r.enabled) {
             return;
         }
-        let self_uin = s
-            .login
-            .as_ref()
-            .map(|l| l.uin.as_str())
-            .unwrap_or_default();
+        let self_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
         let send2me_id = s
             .login
             .as_ref()
@@ -1009,8 +1005,7 @@ impl CoreEngine {
                 if m.is_outgoing {
                     continue;
                 }
-                if !self_uin.is_empty()
-                    && m.sender_id.as_deref().is_some_and(|sid| sid == self_uin)
+                if !self_uin.is_empty() && m.sender_id.as_deref().is_some_and(|sid| sid == self_uin)
                 {
                     continue;
                 }

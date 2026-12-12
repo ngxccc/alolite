@@ -76,14 +76,14 @@ impl CoreEngine {
         limit: usize,
     ) -> Result<MessagePage> {
         if self.is_hidden_thread_locked(thread_id) {
-            anyhow::bail!("Hội thoại đang bị ẩn — cần xác thực mã PIN trước khi truy cập");
+            anyhow::bail!("Hidden conversation is locked; PIN verification required");
         }
         self.store.messages_page(thread_id, cursor, limit).await
     }
 
     pub async fn get_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         if self.is_hidden_thread_locked(thread_id) {
-            anyhow::bail!("Hội thoại đang bị ẩn — cần xác thực mã PIN trước khi truy cập");
+            anyhow::bail!("Hidden conversation is locked; PIN verification required");
         }
         self.store.messages_for(thread_id, limit).await
     }

@@ -25,6 +25,8 @@ pub const SCREENSHOT_SAVED_EVENT: &str = "screenshot-saved";
 pub const SCREENSHOT_ERROR_EVENT: &str = "screenshot-error";
 
 pub const MAX_SCREENSHOT_BYTES: usize = 20 * 1024 * 1024;
+pub(crate) const MAX_OCR_IMAGE_DIMENSION: u32 = 16_384;
+pub(crate) const MAX_OCR_IMAGE_PIXELS: u64 = 64_000_000;
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(60);
 
 const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
