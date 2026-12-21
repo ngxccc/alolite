@@ -100,7 +100,7 @@ jobs:
         run: ./scripts/generate-checksums.sh release_assets
 
       - name: Publish
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           tag_name: ${{ needs.check-release.outputs.tag_name }}
           name: ${{ needs.check-release.outputs.tag_name }}
