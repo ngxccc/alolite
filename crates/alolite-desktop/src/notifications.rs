@@ -508,11 +508,11 @@ fn dispatch_os_notification(
                 }
             }
 
-            let show_res = tokio::time::timeout(
-                LINUX_DBUS_SHOW_TIMEOUT,
-                tokio::task::spawn_blocking(move || notif.show()),
-            )
-            .await;
+            let (show_tx, show_rx) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = show_tx.send(notif.show());
+            });
+            let show_res = tokio::time::timeout(LINUX_DBUS_SHOW_TIMEOUT, show_rx).await;
             match show_res {
                 Ok(Ok(Ok(handle))) => {
                     let still_active_after_show = targets
