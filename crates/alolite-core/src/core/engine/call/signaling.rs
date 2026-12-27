@@ -758,13 +758,28 @@ impl CallManager {
                 &format!("signal {sig:?} failed: {e}"),
             );
             if sig == CallSignalCode::Request {
-                self.cancel_ring_timer();
-                let effects = {
+                let (state_before, effects) = {
                     let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    g.session.apply(CallEvent::RingTimeout).unwrap_or_default()
+                    let state_before = g.session.state();
+                    // Only tear down an outgoing ringing call when 11301 Request fails;
+                    // for incoming calls, log the error loudly without killing the ringing modal.
+                    let effects = if matches!(state_before, CallState::OutgoingRinging) {
+                        g.session.apply(CallEvent::RingTimeout).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    (state_before, effects)
                 };
                 if !effects.is_empty() {
+                    self.cancel_ring_timer();
                     self.execute_call_effects(effects).await;
+                } else {
+                    alolite_common::logger::log_error(
+                        "call::signal",
+                        &format!(
+                            "11301 Request failed while in state {state_before:?}; keeping session alive: {e}"
+                        ),
+                    );
                 }
             }
         }
