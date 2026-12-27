@@ -117,10 +117,12 @@ impl NotificationController {
         let targets = Arc::new(Mutex::new(ActiveTargets::default()));
         #[cfg(target_os = "linux")]
         let linux_handles: Arc<Mutex<HashMap<i32, Arc<notify_rust::NotificationHandle>>>> = {
-            // Initialize notify-rust's internal lazy_static zbus runtime off Tokio threads.
-            std::thread::spawn(|| {
-                let _ = notify_rust::get_server_information();
-            });
+            // Initialize notify-rust's SPEC_VERSION lazy_static off any Tokio/zbus runtime
+            // so notif.show() never calls get_server_information() re-entrantly inside block_on.
+            let _ = std::thread::spawn(|| {
+                let _ = *notify_rust::SPEC_VERSION;
+            })
+            .join();
             Arc::new(Mutex::new(HashMap::new()))
         };
 
