@@ -728,7 +728,10 @@ impl CallManager {
             return;
         }
         alolite_common::logger::call_debug(&format!(
-            "[DEBUG-call] send_signal sig={sig:?} call_id={call_id}"
+            "[DEBUG-call] send_signal sig={sig:?} call_id={call_id} has_server_addr={} has_extra_info={} has_audio_codec={}",
+            ext.server_addr.is_some(),
+            ext.extra_info.is_some(),
+            ext.audio_codec.is_some()
         ));
 
         let res = self
