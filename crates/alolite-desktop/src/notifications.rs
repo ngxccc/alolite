@@ -116,8 +116,13 @@ impl NotificationController {
         let tracker = Arc::new(Mutex::new(DesktopNotificationTracker::new()));
         let targets = Arc::new(Mutex::new(ActiveTargets::default()));
         #[cfg(target_os = "linux")]
-        let linux_handles: Arc<Mutex<HashMap<i32, Arc<notify_rust::NotificationHandle>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let linux_handles: Arc<Mutex<HashMap<i32, Arc<notify_rust::NotificationHandle>>>> = {
+            // Initialize notify-rust's internal lazy_static zbus runtime off Tokio threads.
+            std::thread::spawn(|| {
+                let _ = notify_rust::get_server_information();
+            });
+            Arc::new(Mutex::new(HashMap::new()))
+        };
 
         #[cfg(not(target_os = "linux"))]
         {
