@@ -326,6 +326,10 @@ impl CallManager {
         let Some(call_id) = signal.call_id_u32() else {
             return;
         };
+        alolite_common::logger::call_debug(&format!(
+            "[DEBUG-call] rx_signal code={code:?} call_id={call_id} is_video={}",
+            signal.is_video_call()
+        ));
 
         if self.sink.is_headless() {
             if code == CallSignalCode::RequestCall {

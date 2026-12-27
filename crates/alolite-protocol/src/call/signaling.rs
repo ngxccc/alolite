@@ -509,7 +509,11 @@ impl CallSignalWireData {
     }
 
     pub fn is_video_call(&self) -> bool {
-        wire::val_i64(self.is_video.as_ref()).unwrap_or(0) != 0
+        if wire::val_i64(self.is_video.as_ref()).unwrap_or(0) != 0 {
+            return true;
+        }
+        let ext = self.parsed_extend_data();
+        ext.call_type != 0 || ext.video.is_some()
     }
 
     /// Parses `extendData`, falling back to `zrtc_config.srtpMode` and `ExtendData::default()` (`srtpMode: 1` per `INV-8`).
