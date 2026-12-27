@@ -488,6 +488,8 @@ fn dispatch_os_notification(
             let desktop_entry = linux_desktop_entry_name();
             ensure_linux_themed_app_icon_once(&desktop_entry).await;
 
+            let is_incoming_call =
+                note.kind == crate::state::notifications::NotificationKind::IncomingCall;
             let mut notif = notify_rust::Notification::new();
             notif
                 .appname("AloLite")
@@ -496,6 +498,9 @@ fn dispatch_os_notification(
                 .icon(&desktop_entry)
                 .action("default", "Mở")
                 .hint(notify_rust::Hint::DesktopEntry(desktop_entry));
+            if is_incoming_call {
+                notif.action("accept", "Nghe máy").action("deny", "Từ chối");
+            }
             if let Some(path) = avatar_path.as_deref().or(app_icon.as_deref()) {
                 notif.hint(notify_rust::Hint::ImagePath(path_to_file_uri(path)));
                 if let Some(img) = load_dbus_image_data_async(path).await {
@@ -543,15 +548,17 @@ fn dispatch_os_notification(
                     let handles_for_click = Arc::clone(&linux_handles);
                     tauri::async_runtime::spawn(async move {
                         let mut clicked = false;
+                        let mut action_id: Option<String> = None;
                         handle
-                            .wait_for_action_async(|response| {
-                                if matches!(
-                                    response,
-                                    notify_rust::NotificationResponse::Default
-                                        | notify_rust::NotificationResponse::Action(_)
-                                ) {
+                            .wait_for_action_async(|response| match response {
+                                notify_rust::NotificationResponse::Default => {
                                     clicked = true;
                                 }
+                                notify_rust::NotificationResponse::Action(action) => {
+                                    clicked = true;
+                                    action_id = Some(action.to_string());
+                                }
+                                _ => {}
                             })
                             .await;
                         handles_for_click
@@ -563,7 +570,26 @@ fn dispatch_os_notification(
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .remove_id(id);
                         if clicked {
-                            open_notification_target(&app_for_click, target);
+                            match action_id.as_deref() {
+                                Some("accept") => {
+                                    open_notification_target(&app_for_click, target);
+                                    if let Some(state) =
+                                        app_for_click.try_state::<crate::commands::AppCoreState>()
+                                    {
+                                        let _ = state.engine.answer_call(true).await;
+                                    }
+                                }
+                                Some("deny") => {
+                                    if let Some(state) =
+                                        app_for_click.try_state::<crate::commands::AppCoreState>()
+                                    {
+                                        let _ = state.engine.end_call().await;
+                                    }
+                                }
+                                _ => {
+                                    open_notification_target(&app_for_click, target);
+                                }
+                            }
                         }
                     });
 
