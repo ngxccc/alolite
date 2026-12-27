@@ -131,6 +131,11 @@ stateDiagram-v2
 | **ADV-3** | Unauthenticated or malformed UDP packet (`0x7f` wrong `callId` or `senderRole == ownRole`, or bad SRTP HMAC) | Drop before jitter buffer or state mutation and increment redacted drop counter.                           |
 | **ADV-4** | User clicks "End Call" twice or peer `409` arrives simultaneously with local `end_call`                      | Transition `Active` to `Ending` to `Idle` idempotently; `END_CALL (0x03)` and audio/UDP teardown run once. |
 
+### Wire notes (verified 2026-12-28)
+
+- **SRTP key precedence (1-1 calls):** prefer 30-byte `zrtc_config.srtpKey` when present; fall back to the first 30 ASCII bytes of `sessId` only when omitted (implemented in `alolite-protocol/src/call/signaling.rs`).
+- **`11301` (`Request = 416`) inner `error_code: -101`:** the outer HTTP envelope returns `200` with `error_code: 0` while the decrypted inner `data` payload contains `error_code: -101` (invalid parameters) if `Request` is sent while ending or with missing parameters. Guard `dispatch_outbound_signal` against sending `Request` while `is_ending` and tear down immediately if `Request` fails.
+
 ---
 
 ### Fail-safe boundaries and timeouts
