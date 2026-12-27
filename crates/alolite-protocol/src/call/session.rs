@@ -299,8 +299,8 @@ impl CallSession {
                 self.state = CallState::Connecting;
                 Ok(vec![
                     CallEffect::StateChanged(CallState::Connecting),
-                    CallEffect::SendSignal(CallSignalCode::Answer),
                     CallEffect::StartZrtpAndMedia,
+                    CallEffect::SendSignal(CallSignalCode::Answer),
                 ])
             }
 
