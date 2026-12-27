@@ -693,7 +693,7 @@ impl CallManager {
         })
     }
 
-    async fn dispatch_outbound_signal(&self, sig: CallSignalCode) {
+    async fn dispatch_outbound_signal(self: &Arc<Self>, sig: CallSignalCode) {
         let (call_id, sess_id, peer_id, is_muted, is_camera_enabled, is_ending, ext) = {
             let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let (server_addr, extra_info) =
@@ -754,6 +754,16 @@ impl CallManager {
                 "call::signal",
                 &format!("signal {sig:?} failed: {e}"),
             );
+            if sig == CallSignalCode::Request {
+                self.cancel_ring_timer();
+                let effects = {
+                    let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    g.session.apply(CallEvent::RingTimeout).unwrap_or_default()
+                };
+                if !effects.is_empty() {
+                    self.execute_call_effects(effects).await;
+                }
+            }
         }
     }
 
