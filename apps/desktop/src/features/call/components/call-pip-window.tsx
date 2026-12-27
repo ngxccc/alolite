@@ -124,7 +124,7 @@ export function CallPipWindow() {
       }
       if (ev.type === "CallStateChanged") {
         useCallStore.getState().applyCallState(ev.payload);
-        if (ev.payload.phase === "idle") {
+        if (ev.payload.phase === "idle" || ev.payload.phase === "ending") {
           void getIpcClient().closeCallPipWindow();
         }
       } else if (ev.type === "CallAudioLevels") {
@@ -156,7 +156,7 @@ export function CallPipWindow() {
         applyPipThemeMode(snap.theme_mode);
         useCallStore.getState().applyCallState(snap.call);
         setHydrated(true);
-        if (snap.call.phase === "idle") {
+        if (snap.call.phase === "idle" || snap.call.phase === "ending") {
           void getIpcClient().closeCallPipWindow();
         }
       } catch (err) {
