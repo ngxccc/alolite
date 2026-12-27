@@ -87,6 +87,7 @@ pub enum MediaLoopCmd {
     SetMuted(bool),
     SetHeld(bool),
     SetCameraEnabled(bool),
+    SetScreenShareEnabled(bool),
     SetCameraDevice(Option<String>),
     SetDevices {
         mic_id: Option<String>,
@@ -525,6 +526,9 @@ impl CallMediaEngine {
                             held_flag.store(h, Ordering::Relaxed);
                         }
                         MediaLoopCmd::SetCameraEnabled(enabled) => {
+                            video.set_camera_enabled(enabled);
+                        }
+                        MediaLoopCmd::SetScreenShareEnabled(enabled) => {
                             video.set_camera_enabled(enabled);
                         }
                         MediaLoopCmd::SetCameraDevice(camera_id) => {

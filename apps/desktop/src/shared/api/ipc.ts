@@ -765,6 +765,8 @@ export const ipc = {
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
   setCallCameraEnabled: (enabled: boolean) =>
     dispatchStrict({ type: "SetCallCameraEnabled", payload: { enabled } }),
+  setCallScreenShareEnabled: (enabled: boolean) =>
+    dispatchStrict({ type: "SetCallScreenShareEnabled", payload: { enabled } }),
   setCallCameraDevice: (cameraId: string | null) =>
     dispatchStrict({ type: "SetCallCameraDevice", payload: { camera_id: cameraId } }),
   setCallVideoPassthrough: (enabled: boolean) =>

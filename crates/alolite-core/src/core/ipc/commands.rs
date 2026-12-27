@@ -365,6 +365,9 @@ pub enum CoreCommand {
     SetCallCameraEnabled {
         enabled: bool,
     },
+    SetCallScreenShareEnabled {
+        enabled: bool,
+    },
     SetCallVideoPassthrough {
         enabled: bool,
     },

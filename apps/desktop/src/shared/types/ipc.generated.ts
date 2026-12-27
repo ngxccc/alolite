@@ -672,6 +672,8 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	held: boolean,
 } } | { type: "SetCallCameraEnabled"; payload: {
 	enabled: boolean,
+} } | { type: "SetCallScreenShareEnabled"; payload: {
+	enabled: boolean,
 } } | { type: "SetCallVideoPassthrough"; payload: {
 	enabled: boolean,
 } } | { type: "SetCallCameraDevice"; payload: {

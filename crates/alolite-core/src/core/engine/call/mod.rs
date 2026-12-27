@@ -365,6 +365,10 @@ impl CoreEngine {
         self.call_manager.set_camera_enabled(enabled).await
     }
 
+    pub async fn set_call_screen_share_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        self.call_manager.set_screen_share_enabled(enabled).await
+    }
+
     /// `None` or `"default"` selects the first available camera device.
     pub fn set_call_camera_device(&self, camera_id: Option<String>) {
         self.call_manager.set_camera_device(camera_id);

@@ -604,6 +604,11 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
+            CoreCommand::SetCallScreenShareEnabled { enabled } => {
+                self.set_call_screen_share_enabled(enabled)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
             CoreCommand::SetCallVideoPassthrough { enabled } => {
                 self.set_call_video_passthrough(enabled);
             }

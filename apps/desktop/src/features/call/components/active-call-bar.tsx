@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Mic,
   MicOff,
+  Monitor,
   PhoneCall,
   PhoneOff,
   PictureInPicture2,
@@ -340,6 +341,19 @@ export function ActiveCallBar() {
     }
   };
 
+  const [screenSharing, setScreenSharing] = useState(false);
+
+  const handleToggleScreenShare = async () => {
+    const next = !screenSharing;
+    try {
+      await getIpcClient().setCallScreenShareEnabled(next);
+      setScreenSharing(next);
+    } catch (err) {
+      console.error("Failed to toggle screen share:", err);
+      showToast("Không thể bật/tắt chia sẻ màn hình", "error");
+    }
+  };
+
   const handleToggleCamera = async () => {
     try {
       await getIpcClient().setCallCameraEnabled(!isCameraEnabled);
@@ -485,6 +499,27 @@ export function ActiveCallBar() {
               {nativePipOpen
                 ? "Thu cửa sổ cuộc gọi nổi về ứng dụng"
                 : "Tách ra cửa sổ nổi ngoài ứng dụng"}
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant={screenSharing ? "secondary" : "ghost"}
+                  size="icon"
+                  aria-label={screenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+                  aria-pressed={screenSharing}
+                  className="h-8 w-8"
+                  onClick={() => void handleToggleScreenShare()}
+                >
+                  <Monitor className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {screenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
             </TooltipContent>
           </Tooltip>
 
