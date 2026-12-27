@@ -329,9 +329,12 @@ impl DesktopNotificationTracker {
         let dedup_key = match call_id {
             Some(id) if id != 0 => {
                 let key = format!("call:{id}");
-                if !self.mark_seen(key.clone()) {
+                if !self.mark_seen(key.clone())
+                    || self.active_incoming_call_peer.as_deref() == Some(peer_id)
+                {
                     return None;
                 }
+                self.active_incoming_call_peer = Some(peer_id.to_string());
                 key
             }
             _ => {
