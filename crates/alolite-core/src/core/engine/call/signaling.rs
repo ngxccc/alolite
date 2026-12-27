@@ -267,6 +267,7 @@ impl CallManager {
     }
 
     pub async fn end_call(self: &Arc<Self>) -> Result<()> {
+        alolite_common::logger::call_debug("[DEBUG-call] end_trigger=LocalEnd");
         let effects = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             g.session.apply(CallEvent::LocalEnd)?
@@ -431,6 +432,9 @@ impl CallManager {
                     .unwrap_or_default()
             }
             CallSignalCode::EndCall => {
+                alolite_common::logger::call_debug(&format!(
+                    "[DEBUG-call] end_trigger=PeerEnded call_id={call_id}"
+                ));
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 g.remember_ended_call(call_id);
                 g.session

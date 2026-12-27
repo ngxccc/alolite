@@ -290,6 +290,9 @@ impl CallManager {
                         }
                     }
                     MediaLoopEvent::MediaWatchdogTimeout => {
+                        alolite_common::logger::call_debug(
+                            "[DEBUG-call] end_trigger=MediaWatchdogTimeout",
+                        );
                         let effs = {
                             let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
                             g.session
