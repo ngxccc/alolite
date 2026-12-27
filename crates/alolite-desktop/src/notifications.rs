@@ -539,7 +539,9 @@ fn dispatch_os_notification(
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         if guard.len() >= MAX_TRACKED_TARGETS {
                             if let Some(&oldest_id) = guard.keys().min() {
-                                guard.remove(&oldest_id);
+                                if let Some(old) = guard.remove(&oldest_id) {
+                                    tokio::task::spawn_blocking(move || drop(old));
+                                }
                             }
                         }
                         guard.insert(id, Arc::clone(&handle));
