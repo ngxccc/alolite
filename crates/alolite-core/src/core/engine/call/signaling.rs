@@ -724,6 +724,9 @@ impl CallManager {
         if call_id == 0 || peer_id.is_empty() {
             return;
         }
+        if sig == CallSignalCode::Request && is_ending {
+            return;
+        }
         alolite_common::logger::call_debug(&format!(
             "[DEBUG-call] send_signal sig={sig:?} call_id={call_id}"
         ));
