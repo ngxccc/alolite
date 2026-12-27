@@ -78,7 +78,7 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> Idle
     Idle --> OutgoingRinging: start_call() -> 11300 (401)
-    Idle --> IncomingRinging: WS/Poll 401 -> 11301 (416) + 11302 (407)
+    Idle --> IncomingRinging: WS/Poll 401 -> 11302 (407)
     OutgoingRinging --> Connecting: Peer 402 (answer) -> InitZRTP + 11304 (408)
     OutgoingRinging --> Ending: cancel (11305) / 60s timeout
     IncomingRinging --> Connecting: answer_call(accept) -> 11303 (402) + InitZRTP
@@ -134,7 +134,7 @@ stateDiagram-v2
 ### Wire notes (verified 2026-12-28)
 
 - **SRTP key precedence (1-1 calls):** prefer 30-byte `zrtc_config.srtpKey` when present; fall back to the first 30 ASCII bytes of `sessId` only when omitted (implemented in `alolite-protocol/src/call/signaling.rs`).
-- **`11301` (`Request = 416`) inner `error_code: -101`:** the outer HTTP envelope returns `200` with `error_code: 0` while the decrypted inner `data` payload contains `error_code: -101` (invalid parameters) if `Request` is sent while ending or with missing parameters. Guard `dispatch_outbound_signal` against sending `Request` while `is_ending` and tear down immediately if `Request` fails.
+- **`11301` (`Request = 416`) is caller-only:** sending `11301` from the callee on `IncomingInvite` causes Zalo to return inner `error_code: -101` (invalid parameters) inside an HTTP `200` / outer `error_code: 0` envelope. Callees only reply with `11302` (`RingRing = 407`), and `dispatch_outbound_signal` only tears down `CallState::OutgoingRinging` calls if `11301` fails.
 
 ---
 

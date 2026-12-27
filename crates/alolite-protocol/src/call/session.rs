@@ -249,7 +249,6 @@ impl CallSession {
                 self.end_reason = None;
                 Ok(vec![
                     CallEffect::StateChanged(CallState::IncomingRinging),
-                    CallEffect::SendSignal(CallSignalCode::Request),
                     CallEffect::SendSignal(CallSignalCode::RingRing),
                 ])
             }
@@ -554,7 +553,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(s.state(), CallState::IncomingRinging);
-        assert!(eff.contains(&CallEffect::SendSignal(CallSignalCode::Request)));
+        assert!(!eff.contains(&CallEffect::SendSignal(CallSignalCode::Request)));
         assert!(eff.contains(&CallEffect::SendSignal(CallSignalCode::RingRing)));
 
         let dup = s
