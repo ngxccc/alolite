@@ -503,9 +503,13 @@ fn dispatch_os_notification(
                 }
             }
 
-            let show_res = tokio::time::timeout(LINUX_DBUS_SHOW_TIMEOUT, notif.show_async()).await;
+            let show_res = tokio::time::timeout(
+                LINUX_DBUS_SHOW_TIMEOUT,
+                tokio::task::spawn_blocking(move || notif.show()),
+            )
+            .await;
             match show_res {
-                Ok(Ok(handle)) => {
+                Ok(Ok(Ok(handle))) => {
                     let still_active_after_show = targets
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -570,7 +574,7 @@ fn dispatch_os_notification(
                         });
                     }
                 }
-                Ok(Err(err)) => {
+                Ok(Ok(Err(err))) => {
                     targets
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -579,6 +583,17 @@ fn dispatch_os_notification(
                         "notifications",
                         logger::LogLevel::Warn,
                         &format!("failed to show OS notification: {err}"),
+                    );
+                }
+                Ok(Err(join_err)) => {
+                    targets
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove_id(id);
+                    logger::log_tag(
+                        "notifications",
+                        logger::LogLevel::Warn,
+                        &format!("failed to join OS notification task: {join_err}"),
                     );
                 }
                 Err(_elapsed) => {
