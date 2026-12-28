@@ -127,3 +127,37 @@ fn group_call_event_parses_ws_invite_and_leave() {
     let unknown = serde_json::json!({ "act": "noop" });
     assert_eq!(GroupCallEvent::from_ws_value(&unknown), None);
 }
+
+#[test]
+fn group_call_session_enforces_single_active_call_and_ignores_invalid_transitions() {
+    let mut s = GroupCallSession::new();
+    // AcceptJoin and Leave while Idle are no-ops.
+    assert!(s.apply(GroupCallEvent::AcceptJoin).is_empty());
+    assert!(s.apply(GroupCallEvent::Leave).is_empty());
+    assert_eq!(s.state(), GroupCallState::Idle);
+
+    // First invite transitions to IncomingRinging.
+    let eff = s.apply(GroupCallEvent::IncomingInvite {
+        group_id: "g-1".into(),
+        call_id: 1,
+        is_video: false,
+    });
+    assert_eq!(
+        eff,
+        vec![GroupCallEffect::StateChanged(
+            GroupCallState::IncomingRinging
+        )]
+    );
+
+    // Duplicate/second invite while active is ignored (INV-7).
+    assert!(s
+        .apply(GroupCallEvent::IncomingInvite {
+            group_id: "g-2".into(),
+            call_id: 2,
+            is_video: true,
+        })
+        .is_empty());
+    assert_eq!(s.group_id(), Some("g-1"));
+    assert_eq!(s.call_id(), Some(1));
+    assert!(!s.is_video());
+}
