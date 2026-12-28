@@ -1,0 +1,88 @@
+name: PR Hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-hygiene-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-hygiene:
+    name: PR Title & Template
+    if: |
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !startsWith(github.event.pull_request.title, 'chore(release):') &&
+      !startsWith(github.event.pull_request.head.ref, 'chore/release-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate PR title and template sections
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const title = (pr.title || "").trim();
+            const body = pr.body || "";
+            const errors = [];
+
+            const titleRe =
+              /^(feat|fix|perf|refactor|docs|test|task|ci|chore|build|style|revert|core|security)(\([^)]+\))?!?: .+/i;
+            if (!titleRe.test(title)) {
+              errors.push(
+                `PR title must follow Conventional Commits (e.g. \`refactor(ui): ...\`). Got: \`${title}\``,
+              );
+            }
+
+            const requiredSections = [
+              "## Summary",
+              "## Context",
+              "## Evidence",
+              "## Checklist",
+            ];
+            for (const heading of requiredSections) {
+              const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              if (!new RegExp(`^${escaped}\\b`, "im").test(body)) {
+                errors.push(
+                  `Missing required section \`${heading}\` from \`.github/PULL_REQUEST_TEMPLATE.md\`.`,
+                );
+              }
+            }
+
+            const hasContextRef =
+              /(?:Resolves|Relates to|Closes|Fixes)\s*:\s*#\d+/i.test(body) ||
+              /^\s*-\s*None\b/im.test(body);
+            if (!hasContextRef) {
+              errors.push(
+                "`## Context` must include `Resolves: #<n>`, `Relates to: #<n>`, or `- None`.",
+              );
+            }
+
+            if (!/^\s*-\s*\[[xX]\]/m.test(body)) {
+              errors.push(
+                "`## Checklist` must have at least one completed (`- [x]`) item.",
+              );
+            }
+
+            await core.summary
+              .addHeading("PR Hygiene Check")
+              .addList(
+                errors.length === 0
+                  ? [
+                      "PASS: Conventional Commit title verified.",
+                      "PASS: All required `.github/PULL_REQUEST_TEMPLATE.md` sections and checklist items verified.",
+                    ]
+                  : errors.map((e) => `FAIL: ${e}`),
+              )
+              .write();
+
+            if (errors.length > 0) {
+              for (const err of errors) core.error(err);
+              core.setFailed(
+                `PR hygiene check failed (${errors.length} issue${errors.length > 1 ? "s" : ""}).`,
+              );
+            }

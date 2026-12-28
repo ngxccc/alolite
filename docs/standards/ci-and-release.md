@@ -12,6 +12,7 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 | `security.yml`        | Trivy filesystem scan, CodeQL, and `cargo-deny` dependency policy checks for advisories, licenses, bans, and sources.                                   |
 | `release.yml`         | Tag detection (`v*`), binary and package verification, and GitHub Release publishing.                                                                   |
 | `labels.yml`          | PR `area:*` labels from `.github/labeler.yml`, `type:*` labels from Conventional Commit titles, and `breaking-change` on `!:`.                          |
+| `pr-hygiene.yml`      | Enforces Conventional Commit PR titles and `.github/PULL_REQUEST_TEMPLATE.md` required sections (`Summary`, `Context`, `Evidence`, `Checklist`).        |
 | `assign.yml`          | Self-service `/assign` and `/unassign` issue comments (plus maintainer `@user` targeting) and 14-day stale-claim unassign.                              |
 | `triage-commands.yml` | Maintainer-only issue slash commands (`/epic`, `/needs-split`, `/priority`, `/wontfix`, `/duplicate`).                                                  |
 
