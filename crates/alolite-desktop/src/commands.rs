@@ -425,3 +425,41 @@ pub fn cancel_ocr_extraction(state: State<'_, OcrState>) -> Result<(), CoreError
     state.cancel_active();
     Ok(())
 }
+
+#[tauri::command]
+pub async fn get_storage_usage(
+    state: State<'_, AppCoreState>,
+) -> Result<alolite_core::StorageUsageBreakdown, CoreErrorDto> {
+    state
+        .engine
+        .get_storage_usage()
+        .await
+        .map_err(|e| CoreErrorDto::internal(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn clear_storage_cache(state: State<'_, AppCoreState>) -> Result<u64, CoreErrorDto> {
+    state
+        .engine
+        .clear_storage_cache()
+        .await
+        .map_err(|e| CoreErrorDto::internal(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn export_chat_history(
+    state: State<'_, AppCoreState>,
+    thread_id: Option<String>,
+    format: String,
+    dest_path: String,
+) -> Result<usize, CoreErrorDto> {
+    state
+        .engine
+        .export_chat_history(
+            thread_id.as_deref(),
+            &format,
+            std::path::Path::new(dest_path.trim()),
+        )
+        .await
+        .map_err(|e| CoreErrorDto::internal(e.to_string()))
+}
