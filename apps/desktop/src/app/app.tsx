@@ -22,6 +22,7 @@ import {
   openSafeExternalUrl,
   triggerRegionScreenshot,
   useAuthStore,
+  useCallStore,
   useChatStore,
   useMediaCacheStore,
   useSettingsStore,
@@ -112,6 +113,7 @@ export function App() {
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
+  const groupParticipants = useCallStore((s) => s.groupParticipants);
 
   const [osTheme, setOsTheme] = useState<"dark" | "light" | null>(null);
 
@@ -284,7 +286,7 @@ export function App() {
             </div>
           ) : null}
           <UpdateBanner />
-          <ActiveCallBar />
+          <ActiveCallBar groupParticipants={groupParticipants} />
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <NavRail />
             {activeSection === "contacts" ? (

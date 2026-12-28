@@ -4,6 +4,13 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type { CallPhase } from "@/shared/types/ipc.generated";
+interface GroupCallParticipantState {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  muted?: boolean;
+  cameraOn?: boolean;
+}
 import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
 
@@ -42,6 +49,8 @@ interface CallStoreState {
   speakerGainPct: number;
   voiceCallSupported: boolean;
   voiceCallReason: string | null;
+  groupParticipants: GroupCallParticipantState[];
+  setGroupParticipants: (participants: GroupCallParticipantState[]) => void;
   applyCallState: (snap: CallStateSnapshot) => void;
   setVideoStreamActive: (isLocal: boolean, active: boolean) => void;
   applyAudioLevels: (levels: {
@@ -117,6 +126,12 @@ export const useCallStore = create<CallStoreState>()(
     speakerGainPct: 100,
     voiceCallSupported: true,
     voiceCallReason: null,
+    groupParticipants: [],
+
+    setGroupParticipants: (participants) =>
+      set((state) => {
+        state.groupParticipants = participants;
+      }),
 
     applyCallState: (snap) =>
       set((state) => {
