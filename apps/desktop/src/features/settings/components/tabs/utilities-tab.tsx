@@ -23,6 +23,7 @@ import { cn } from "cn";
 import { LogCleanupPanel } from "@/shared/components/log-cleanup-panel";
 import { RowDivider, SectionHeading, SettingCard, SettingsSubView, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
+import { UserscriptsManagerPanel } from "./utilities/userscripts-manager-panel";
 
 const MATCH_MODE_OPTIONS = [
   { value: "contains", label: "Chứa từ khóa" },
@@ -680,6 +681,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           </>
         ) : null}
       </SettingCard>
+
+      <UserscriptsManagerPanel />
 
       <SectionHeading>Chẩn đoán &amp; Báo lỗi</SectionHeading>
       <SettingCard>
