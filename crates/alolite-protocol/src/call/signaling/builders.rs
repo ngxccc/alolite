@@ -2,7 +2,7 @@ use anyhow::{bail, Result};
 use serde_json::Value;
 
 use super::types::{CodecEntry, ExtendData, RelayServerAddr};
-use super::wire_data::{next_client_call_id, CallSignalWireData};
+use super::wire_data::CallSignalWireData;
 use crate::registry::voice_call;
 use crate::session::Session;
 use crate::wire::{self, ErrorEnvelopeWireData};
@@ -458,4 +458,9 @@ pub fn build_signal_relay_and_p2p_fields(
         .filter(|s| !s.is_empty())
         .map(|addr| serde_json::json!({ "p2pAddr": addr }));
     (server_addr, extra_info)
+}
+
+fn next_client_call_id() -> u32 {
+    let ms = alolite_common::clock::now_ms();
+    ((ms % 1_800_000_000) + 100_000_000) as u32
 }

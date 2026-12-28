@@ -487,8 +487,3 @@ fn collect_p2p_addrs_from_value(val: &Value, out: &mut Vec<std::net::SocketAddr>
         _ => {}
     }
 }
-
-pub(super) fn next_client_call_id() -> u32 {
-    let ms = alolite_common::clock::now_ms();
-    ((ms % 1_800_000_000) + 100_000_000) as u32
-}
