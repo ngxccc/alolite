@@ -1,20 +1,14 @@
 import { buildPollTimelineProjection, extractPollIdFromMessage } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
-import {
-  isOaMessage,
-  isRecalledMessage,
-  resolveDeliveryLabel,
-  resolveMessageDomKey,
-} from "@/shared/domain/messages";
+import { isOaMessage, isRecalledMessage, resolveMessageDomKey } from "@/shared/domain/messages";
 import { ArrowUp } from "lucide-react";
-import { compareNumericIds, isCloudThread } from "@/shared/domain/threads";
+import { isCloudThread } from "@/shared/domain/threads";
 import { canPinThreadMessages, resolvePinnedBoardKind } from "@/shared/domain/board";
 import { getIpcClient } from "@/shared/api/ipc";
 import type { GroupBoardTab } from "@/stores/types";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
-import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
 import { Button } from "@/shared/ui/button";
 import { ChatMessageList } from "@/shared/ui/chat";
@@ -30,7 +24,6 @@ import {
 const Composer = lazy(() => import("./composer").then((m) => ({ default: m.Composer })));
 import { ChatHeader } from "./chat-header";
 import { PinnedBar } from "./pinned-bar";
-import { DateDivider } from "./date-divider";
 import { ChatHistoryBanners } from "./chat-history-banners";
 import { collectThreadMentionNames } from "@/features/chat/utils/mentions";
 import { buildChatTimelineEntries } from "@/features/chat/utils/photo-albums";
@@ -48,11 +41,15 @@ import { MultiSelectBar } from "./multi-select-bar";
 import { formatTypingLabel } from "@/features/chat/utils/typing-indicator";
 import type { TypingEntry } from "@/shared/domain/typing";
 import { TypingDots } from "@/shared/ui/chat/chat-bubble";
-import { MessageBubble } from "./message-bubble";
 import { SeenStatusDialog } from "./seen-status-dialog";
 import { useChatScroll } from "./use-chat-scroll";
 import { useReactionJump } from "./use-reaction-jump";
 import { useSenderLookup } from "./use-sender-lookup";
+import {
+  computeSeenAndDeliveredUids,
+  findLastOutgoingDeliveryKey,
+} from "./chat-area/chat-area-helpers";
+import { ChatTimelineRows } from "./chat-area/chat-timeline-rows";
 
 const EMPTY_MENTION_NAMES: readonly string[] = [];
 const EMPTY_TYPING_ENTRIES: readonly TypingEntry[] = [];
@@ -259,19 +256,10 @@ export function ChatArea() {
     rowVirtualizer.scrollToIndex(idx, { align: "center", behavior: "auto" });
     return true;
   };
-  const lastOutgoingDeliveryKey = useMemo(() => {
-    for (let i = timelineEntries.length - 1; i >= 0; i -= 1) {
-      const entry = timelineEntries[i];
-      if (!entry) continue;
-      const item =
-        entry.kind === "album" || entry.kind === "sticker_group" ? entry.items[0] : entry;
-      if (!item) continue;
-      if (item.msg.is_outgoing && !item.msg.is_recalled && resolveDeliveryLabel(item.msg)) {
-        return item.msgKey;
-      }
-    }
-    return null;
-  }, [timelineEntries]);
+  const lastOutgoingDeliveryKey = useMemo(
+    () => findLastOutgoingDeliveryKey(timelineEntries),
+    [timelineEntries],
+  );
 
   const selectableKeys = useMemo(() => {
     const keys: string[] = [];
@@ -424,120 +412,24 @@ export function ChatArea() {
           </div>
         ) : null}
 
-        {timelineEntries.length > 0 ? (
-          <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
-            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-              const entry = timelineEntries[virtualRow.index];
-              if (!entry) return null;
-
-              if (entry.kind === "album" || entry.kind === "sticker_group") {
-                const first = entry.items[0];
-                if (!first) return null;
-                const highlighted = entry.items.some((item) => item.msgKey === quoteHighlightId);
-                const senderInfo = !first.msg.is_outgoing ? resolveSender(first.msg, thread) : null;
-                const hasLastOutgoingDelivery = entry.items.some(
-                  (item) => item.msgKey === lastOutgoingDeliveryKey,
-                );
-                return (
-                  <div
-                    key={virtualRow.key}
-                    data-index={virtualRow.index}
-                    ref={rowVirtualizer.measureElement}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      transform: `translateY(${virtualRow.start}px)`,
-                    }}
-                    className={cn(
-                      "flex min-w-0 flex-col pb-0.5",
-                      entry.isGroupedWithPrev ? "pt-0.5" : "pt-2",
-                    )}
-                  >
-                    {entry.showDivider ? <DateDivider ts={first.msg.ts} /> : null}
-                    <MessageBubble
-                      msg={first.msg}
-                      msgKey={first.msgKey}
-                      albumItems={entry.kind === "album" ? entry.items : undefined}
-                      stickerItems={entry.kind === "sticker_group" ? entry.items : undefined}
-                      thread={thread}
-                      isGroupedWithPrev={entry.isGroupedWithPrev}
-                      highlighted={highlighted}
-                      senderInfo={senderInfo}
-                      mentionNames={mentionNames}
-                      jumpToQuoted={jumpToQuoted}
-                      resolveReplySenderName={resolveReplySenderName}
-                      showDeliveryBadge={hasLastOutgoingDelivery}
-                      seenUids={hasLastOutgoingDelivery ? seenEntry?.uids : undefined}
-                      onOpenSeenStatus={() => setSeenStatusMsg(first.msg)}
-                      setRef={(el) => {
-                        for (const item of entry.items) {
-                          msgRefs.current[item.msgKey] = el;
-                        }
-                      }}
-                    />
-                  </div>
-                );
-              }
-
-              const { msg, msgKey, showDivider, isGroupedWithPrev } = entry;
-              const pollSummary = pollActivitySummaryByKey.get(msgKey);
-              const highlighted = quoteHighlightId === msgKey;
-              const senderInfo = !msg.is_outgoing ? resolveSender(msg, thread) : null;
-              const msgPollId = extractPollIdFromMessage(msg);
-              const primaryKey = msgPollId !== null ? primaryPollKeys.get(msgPollId) : undefined;
-              const isPollActivityOnly = Boolean(primaryKey && primaryKey !== msgKey);
-
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  ref={rowVirtualizer.measureElement}
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    width: "100%",
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                  className={cn(
-                    "flex min-w-0 flex-col pb-0.5",
-                    isGroupedWithPrev ? "pt-0.5" : "pt-2",
-                  )}
-                >
-                  {showDivider ? <DateDivider ts={msg.ts} /> : null}
-                  <MessageBubble
-                    msg={msg}
-                    msgKey={msgKey}
-                    thread={thread}
-                    isGroupedWithPrev={isGroupedWithPrev}
-                    highlighted={highlighted}
-                    senderInfo={senderInfo}
-                    mentionNames={mentionNames}
-                    jumpToQuoted={jumpToQuoted}
-                    resolveReplySenderName={resolveReplySenderName}
-                    showDeliveryBadge={msgKey === lastOutgoingDeliveryKey}
-                    seenUids={msgKey === lastOutgoingDeliveryKey ? seenEntry?.uids : undefined}
-                    onOpenSeenStatus={() => setSeenStatusMsg(msg)}
-                    isPollActivityOnly={isPollActivityOnly}
-                    pollCollapsedCount={pollSummary?.count ?? 1}
-                    pollCollapsedMultipleActors={pollSummary?.multipleActors ?? false}
-                    pollRevisionCount={
-                      msgPollId !== null ? (pollCountByPollId.get(msgPollId) ?? 1) : 1
-                    }
-                    onJumpToPrimaryPoll={
-                      primaryKey ? () => jumpToMessageKey(primaryKey) : undefined
-                    }
-                    setRef={(el) => {
-                      msgRefs.current[msgKey] = el;
-                    }}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
+        <ChatTimelineRows
+          timelineEntries={timelineEntries}
+          rowVirtualizer={rowVirtualizer}
+          thread={thread}
+          quoteHighlightId={quoteHighlightId}
+          lastOutgoingDeliveryKey={lastOutgoingDeliveryKey}
+          seenUids={seenEntry?.uids}
+          mentionNames={mentionNames}
+          primaryPollKeys={primaryPollKeys}
+          pollActivitySummaryByKey={pollActivitySummaryByKey}
+          pollCountByPollId={pollCountByPollId}
+          resolveSender={resolveSender}
+          resolveReplySenderName={resolveReplySenderName}
+          jumpToQuoted={jumpToQuoted}
+          jumpToMessageKey={jumpToMessageKey}
+          onOpenSeenStatus={setSeenStatusMsg}
+          msgRefs={msgRefs}
+        />
       </ChatMessageList>
 
       {typingLabel ? (
@@ -570,50 +462,27 @@ export function ChatArea() {
           <Composer thread={thread} />
         </Suspense>
       )}
-      {seenStatusMsg ? (
-        <SeenStatusDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setSeenStatusMsg(null);
-          }}
-          msg={seenStatusMsg}
-          thread={thread}
-          seenUids={(() => {
-            if (!seenStatusMsg.id) return [];
-            const seen: string[] = [];
-            if (memberDeliveryMap) {
-              for (const [uid, mark] of Object.entries(memberDeliveryMap)) {
-                if (mark.seenMsgId) {
-                  const cmp = compareNumericIds(seenStatusMsg.id, mark.seenMsgId);
-                  if (cmp !== null && cmp <= 0) seen.push(uid);
-                }
-              }
-            } else if (!thread.is_group && seenStatusMsg.delivery === "Read") {
-              seen.push(thread.id);
-            }
-            return seen;
-          })()}
-          deliveredUids={(() => {
-            if (!seenStatusMsg.id) return [];
-            const delivered: string[] = [];
-            if (memberDeliveryMap) {
-              for (const [uid, mark] of Object.entries(memberDeliveryMap)) {
-                const seenCmp = mark.seenMsgId
-                  ? compareNumericIds(seenStatusMsg.id, mark.seenMsgId)
-                  : null;
-                if (seenCmp !== null && seenCmp <= 0) continue;
-                if (mark.deliveredMsgId) {
-                  const cmp = compareNumericIds(seenStatusMsg.id, mark.deliveredMsgId);
-                  if (cmp !== null && cmp <= 0) delivered.push(uid);
-                }
-              }
-            } else if (!thread.is_group && seenStatusMsg.delivery === "Delivered") {
-              delivered.push(thread.id);
-            }
-            return delivered;
-          })()}
-        />
-      ) : null}
+      {seenStatusMsg
+        ? (() => {
+            const { seenUids, deliveredUids } = computeSeenAndDeliveredUids(
+              seenStatusMsg,
+              thread,
+              memberDeliveryMap,
+            );
+            return (
+              <SeenStatusDialog
+                open
+                onOpenChange={(open) => {
+                  if (!open) setSeenStatusMsg(null);
+                }}
+                msg={seenStatusMsg}
+                thread={thread}
+                seenUids={seenUids}
+                deliveredUids={deliveredUids}
+              />
+            );
+          })()
+        : null}
     </main>
   );
 }
