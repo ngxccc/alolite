@@ -5,14 +5,8 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
-import {
-  formatIpcError,
-  type OcrLineDto,
-  type OcrProgressDto,
-  getIpcClient,
-} from "@/shared/api/ipc";
+import { type OcrLineDto, type OcrProgressDto, getIpcClient } from "@/shared/api/ipc";
 import { Dialog, DialogContent } from "@/shared/ui/dialog";
 import {
   DEFAULT_BLUR_BLOCK_SIZE,
@@ -34,10 +28,8 @@ import {
   removeOpAt,
   resetHistory,
   sanitizeFileName,
-  uint8ArrayToBase64,
   undoOp,
   updateOpAt,
-  zoomAtPoint,
   type AnnotationHistory,
   type AnnotationOp,
   type AnnotationTool,
@@ -45,15 +37,15 @@ import {
   type Point,
 } from "@/features/chat/utils/annotation-model";
 import {
-  exportAnnotatedPng,
-  exportAnnotatedPngBlob,
   renderAnnotatedCanvas,
   renderCompositeFrame,
 } from "@/features/chat/utils/annotation-renderer";
 import { cn } from "cn";
-import { useUIStore, type PendingAttachment } from "@/stores";
+import { type PendingAttachment } from "@/stores";
 import { AnnotationEditorDock } from "./annotation-editor-dock";
+import { useAnnotationActions } from "./use-annotation-actions";
 import { useAnnotationShortcuts } from "./use-annotation-shortcuts";
+import { useAnnotationViewport } from "./use-annotation-viewport";
 import {
   AnnotationCropBar,
   AnnotationInlineTextEditor,
@@ -387,57 +379,22 @@ export function AnnotationEditorModal({
     return clientToCanvasPoint(e.clientX, e.clientY, rect, imageSize.width, imageSize.height);
   };
 
-  const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (!imageSize || !viewportRef.current) return;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const vpRect = viewportRef.current.getBoundingClientRect();
-      const factor = e.deltaY < 0 ? 1.15 : 0.87;
-      const next = zoomAtPoint({
-        zoom,
-        pan,
-        nextZoom: zoom * factor,
-        cursorX: e.clientX,
-        cursorY: e.clientY,
-        viewportCenterX: vpRect.left + vpRect.width / 2,
-        viewportCenterY: vpRect.top + vpRect.height / 2,
-      });
-      setZoom(next.zoom);
-      setPan(next.pan);
-    }
-  };
-
-  const handleViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button === 1 || (e.button === 0 && spacePressed)) {
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setIsPanning(true);
-      panDragRef.current = {
-        clientX: e.clientX,
-        clientY: e.clientY,
-        startPan: pan,
-      };
-    }
-  };
-
-  const handleViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!panDragRef.current) return;
-    const dx = e.clientX - panDragRef.current.clientX;
-    const dy = e.clientY - panDragRef.current.clientY;
-    setPan({
-      x: panDragRef.current.startPan.x + dx,
-      y: panDragRef.current.startPan.y + dy,
-    });
-  };
-
-  const handleViewportPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!panDragRef.current) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    panDragRef.current = null;
-    setIsPanning(false);
-  };
+  const {
+    handleWheel,
+    handleViewportPointerDown,
+    handleViewportPointerMove,
+    handleViewportPointerUp,
+  } = useAnnotationViewport({
+    imageSize,
+    viewportRef,
+    panDragRef,
+    zoom,
+    pan,
+    spacePressed,
+    setZoom,
+    setPan,
+    setIsPanning,
+  });
 
   const handleCanvasDoubleClick = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -674,139 +631,31 @@ export function AnnotationEditorModal({
 
   const resolvedFileName = sanitizeFileName(fileNameDraft, attachment.fileName || "screenshot.png");
 
-  const handleCancelOcr = () => {
-    if (!ocrLoading) return;
-    ocrRequestIdRef.current += 1;
-    setOcrLoading(false);
-    setOcrProgress(null);
-    void getIpcClient().cancelOcrExtraction();
-    useUIStore.getState().showToast("Đã hủy nhận diện văn bản.", "info");
-  };
-
-  const handleRunOcr = async () => {
-    const img = imageRef.current;
-    if (!img || ocrLoading) return;
-    const reqId = ocrRequestIdRef.current + 1;
-    ocrRequestIdRef.current = reqId;
-    setOcrLoading(true);
-    setOcrProgress(null);
-    try {
-      const opsToExport = resolveOpsWithActiveTextDraft();
-      const { bytes } = await exportAnnotatedPngBlob(img, opsToExport, appliedCrop);
-      const result = await getIpcClient().extractTextFromImage(uint8ArrayToBase64(bytes));
-      if (ocrRequestIdRef.current !== reqId) return;
-      const extracted = result.text.trim();
-      if (!extracted) {
-        setOcrText(null);
-        setOcrLines([]);
-        useUIStore.getState().showToast("Không tìm thấy văn bản trong ảnh.", "info");
-        return;
-      }
-      const offsetX = appliedCrop?.x ?? 0;
-      const offsetY = appliedCrop?.y ?? 0;
-      setOcrText(extracted);
-      setOcrLines(
-        result.lines.map((line) => ({
-          ...line,
-          x: line.x + offsetX,
-          y: line.y + offsetY,
-        })),
-      );
-      setOcrEngine(result.engine);
-    } catch (err) {
-      if (ocrRequestIdRef.current !== reqId) return;
-      useUIStore.getState().showToast(formatIpcError(err), "error");
-    } finally {
-      if (ocrRequestIdRef.current === reqId) {
-        setOcrLoading(false);
-        setOcrProgress(null);
-      }
-    }
-  };
-
-  const handleCopyOcrText = async () => {
-    if (!ocrText) return;
-    try {
-      await navigator.clipboard.writeText(ocrText);
-      useUIStore.getState().showToast("Đã sao chép văn bản.", "info");
-    } catch {
-      useUIStore.getState().showToast("Không thể sao chép văn bản vào bộ nhớ tạm.", "error");
-    }
-  };
-
-  const handleCopyPng = async () => {
-    const img = imageRef.current;
-    if (!img) return;
-    setExporting(true);
-    try {
-      const opsToExport = resolveOpsWithActiveTextDraft();
-      const { blob } = await exportAnnotatedPngBlob(img, opsToExport, appliedCrop);
-      if (typeof ClipboardItem !== "undefined") {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        useUIStore.getState().showToast("Đã sao chép ảnh vào bộ nhớ tạm.", "success");
-      } else {
-        useUIStore.getState().showToast("Trình duyệt không hỗ trợ sao chép ảnh trực tiếp.", "info");
-      }
-    } catch {
-      useUIStore.getState().showToast("Không thể sao chép ảnh vào bộ nhớ tạm.", "error");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleDownloadPng = async () => {
-    const img = imageRef.current;
-    if (!img) return;
-    setExporting(true);
-    try {
-      const opsToExport = resolveOpsWithActiveTextDraft();
-      const { previewUrl } = await exportAnnotatedPng(img, opsToExport, appliedCrop);
-      const link = document.createElement("a");
-      link.href = previewUrl;
-      link.download = resolvedFileName;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(previewUrl), 2000);
-      useUIStore.getState().showToast(`Đã tải xuống ${resolvedFileName}.`, "success");
-    } catch {
-      useUIStore.getState().showToast("Không thể xuất tệp ảnh PNG.", "error");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleConfirm = async () => {
-    const img = imageRef.current;
-    if (!img) {
-      onClose();
-      return;
-    }
-    const opsToExport = resolveOpsWithActiveTextDraft();
-    const fileNameChanged = resolvedFileName !== attachment.fileName;
-    if (opsToExport.length === 0 && !appliedCrop && !fileNameChanged) {
-      onClose();
-      return;
-    }
-    if (opsToExport.length === 0 && !appliedCrop && fileNameChanged) {
-      onConfirm({
-        ...attachment,
-        fileName: resolvedFileName,
-      });
-      return;
-    }
-    setExporting(true);
-    try {
-      const { bytes, previewUrl } = await exportAnnotatedPng(img, opsToExport, appliedCrop);
-      onConfirm({
-        fileName: resolvedFileName,
-        bytes,
-        previewUrl,
-      });
-    } catch {
-      useUIStore.getState().showToast("Không thể lưu ảnh đã chỉnh sửa.", "error");
-    } finally {
-      setExporting(false);
-    }
-  };
+  const {
+    handleCancelOcr,
+    handleRunOcr,
+    handleCopyOcrText,
+    handleCopyPng,
+    handleDownloadPng,
+    handleConfirm,
+  } = useAnnotationActions({
+    attachment,
+    resolvedFileName,
+    appliedCrop,
+    imageRef,
+    ocrRequestIdRef,
+    ocrLoading,
+    ocrText,
+    resolveOpsWithActiveTextDraft,
+    setExporting,
+    setOcrLoading,
+    setOcrProgress,
+    setOcrText,
+    setOcrLines,
+    setOcrEngine,
+    onClose,
+    onConfirm,
+  });
 
   const inlineTextMetrics = computeInlineTextMetrics(
     textDraft,
