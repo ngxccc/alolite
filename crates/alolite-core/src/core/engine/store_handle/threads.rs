@@ -42,8 +42,6 @@ impl StoreHandle {
         let (paths, uin, db_path, _) = self.snapshot_location();
         let pool = self.pool_for(&db_path);
         let threads = tokio::task::spawn_blocking(move || {
-            #[cfg(feature = "tracy")]
-            let _span = tracing::info_span!("core.list_threads").entered();
             let mut threads = load_threads_cache(&paths, &uin);
             if let Err(err) = hydrate_with_repairs(&pool, &mut threads, preload_msgs) {
                 alolite_common::logger::log_error(
