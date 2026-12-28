@@ -234,4 +234,143 @@ mod tests {
         let bcast = build_group_broadcast_params("g-1", 100, nested.clone());
         assert_eq!(bcast["data"], nested);
     }
+
+    #[test]
+    fn group_call_session_incoming_join_and_leave_lifecycle() {
+        let mut s = GroupCallSession::new();
+        assert_eq!(s.state(), GroupCallState::Idle);
+
+        let eff = s.apply(GroupCallEvent::IncomingInvite {
+            group_id: "g-9".into(),
+            call_id: 777,
+            is_video: true,
+        });
+        assert_eq!(s.state(), GroupCallState::IncomingRinging);
+        assert_eq!(
+            eff,
+            vec![GroupCallEffect::StateChanged(
+                GroupCallState::IncomingRinging
+            )]
+        );
+
+        let join_eff = s.apply(GroupCallEvent::AcceptJoin);
+        assert_eq!(s.state(), GroupCallState::Joined);
+        assert_eq!(
+            join_eff,
+            vec![GroupCallEffect::StateChanged(GroupCallState::Joined)]
+        );
+
+        let leave_eff = s.apply(GroupCallEvent::Leave);
+        assert_eq!(s.state(), GroupCallState::Idle);
+        assert_eq!(
+            leave_eff,
+            vec![GroupCallEffect::StateChanged(GroupCallState::Idle)]
+        );
+        assert_eq!(s.group_id(), None);
+        assert_eq!(s.call_id(), None);
+    }
+}
+
+/// Events driving [`GroupCallSession`] (WIP).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupCallEvent {
+    IncomingInvite {
+        group_id: String,
+        call_id: u32,
+        is_video: bool,
+    },
+    StartOutgoing {
+        group_id: String,
+        call_id: u32,
+        is_video: bool,
+    },
+    AcceptJoin,
+    Leave,
+}
+
+/// Side effects emitted by [`GroupCallSession::apply`] (WIP).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupCallEffect {
+    StateChanged(GroupCallState),
+}
+
+/// Minimal state machine for a single active group call (WIP).
+#[derive(Debug, Clone)]
+pub struct GroupCallSession {
+    state: GroupCallState,
+    group_id: Option<String>,
+    call_id: Option<u32>,
+    is_video: bool,
+}
+
+impl Default for GroupCallSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GroupCallSession {
+    pub fn new() -> Self {
+        Self {
+            state: GroupCallState::Idle,
+            group_id: None,
+            call_id: None,
+            is_video: false,
+        }
+    }
+
+    pub fn state(&self) -> GroupCallState {
+        self.state
+    }
+
+    pub fn group_id(&self) -> Option<&str> {
+        self.group_id.as_deref()
+    }
+
+    pub fn call_id(&self) -> Option<u32> {
+        self.call_id
+    }
+
+    pub fn is_video(&self) -> bool {
+        self.is_video
+    }
+
+    pub fn apply(&mut self, event: GroupCallEvent) -> Vec<GroupCallEffect> {
+        match event {
+            GroupCallEvent::IncomingInvite {
+                group_id,
+                call_id,
+                is_video,
+            } if self.state == GroupCallState::Idle => {
+                self.state = GroupCallState::IncomingRinging;
+                self.group_id = Some(group_id);
+                self.call_id = Some(call_id);
+                self.is_video = is_video;
+                vec![GroupCallEffect::StateChanged(self.state)]
+            }
+            GroupCallEvent::StartOutgoing {
+                group_id,
+                call_id,
+                is_video,
+            } if self.state == GroupCallState::Idle => {
+                self.state = GroupCallState::OutgoingRinging;
+                self.group_id = Some(group_id);
+                self.call_id = Some(call_id);
+                self.is_video = is_video;
+                vec![GroupCallEffect::StateChanged(self.state)]
+            }
+            GroupCallEvent::AcceptJoin if self.state == GroupCallState::IncomingRinging => {
+                self.state = GroupCallState::Joined;
+                vec![GroupCallEffect::StateChanged(self.state)]
+            }
+            GroupCallEvent::Leave if self.state != GroupCallState::Idle => {
+                self.state = GroupCallState::Idle;
+                self.group_id = None;
+                self.call_id = None;
+                self.is_video = false;
+                vec![GroupCallEffect::StateChanged(self.state)]
+            }
+            _ => Vec::new(),
+        }
+    }
 }
