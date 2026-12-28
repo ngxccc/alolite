@@ -49,6 +49,7 @@ fi
 
 CPU_MODEL=$(LC_ALL=C lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}' || echo "unknown")
 OS_INFO=$(uname -srm)
+COMMIT_SHA=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 START_MS=$(date +%s%3N)
 
 LOG_FILE=$(mktemp /tmp/alolite-bench-XXXXXX.log)
@@ -90,6 +91,7 @@ fi
 cat <<EOF
 | Metric | Value |
 |---|---|
+| Commit | \`${COMMIT_SHA}\` |
 | OS | ${OS_INFO} |
 | CPU | ${CPU_MODEL} |
 | Binary | \`${BIN}\` |
