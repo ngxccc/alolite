@@ -1310,8 +1310,6 @@ impl CameraBackend for V4l2FfmpegCamera {
     }
 }
 
-<<<<<<< HEAD:crates/alolite-call-media/src/video/mod.rs
-=======
 pub struct VideoCallPipeline {
     camera: Box<dyn CameraBackend>,
     screen: Option<Box<dyn super::screen::ScreenCaptureBackend>>,
@@ -1350,9 +1348,9 @@ impl VideoCallPipeline {
         }
         if let Some(next) = screen.as_mut() {
             if let Err(err) = next.open() {
-                crate::logger::log_tag(
+                alolite_common::logger::log_tag(
                     "call::video",
-                    crate::logger::LogLevel::Warn,
+                    alolite_common::logger::LogLevel::Warn,
                     &format!("screen capture open failed: {err}"),
                 );
             }
@@ -1456,7 +1454,6 @@ impl VideoCallPipeline {
     }
 }
 
->>>>>>> 3e3cecc1 (feat(core): add XDG Portal screen capture backend for VideoCallPipeline (#197)):crates/alolite-core/src/services/call_media/video.rs
 #[cfg(test)]
 mod tests {
     use super::*;
