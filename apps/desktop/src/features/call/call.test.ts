@@ -18,6 +18,7 @@ describe("call store and active call bar helpers", () => {
       is_held: true,
       is_video: false,
       is_camera_enabled: false,
+      is_screen_sharing: false,
       peer_muted: false,
       started_at_ms: 1000,
       end_reason: null,
@@ -64,6 +65,7 @@ describe("call store and active call bar helpers", () => {
       is_held: false,
       is_video: false,
       is_camera_enabled: false,
+      is_screen_sharing: false,
       peer_muted: true,
       started_at_ms: 1000,
       end_reason: null,
@@ -71,5 +73,47 @@ describe("call store and active call bar helpers", () => {
     expect(useCallStore.getState().peerMuted).toBe(true);
     useCallStore.getState().resetCall();
     expect(useCallStore.getState().peerMuted).toBe(false);
+  });
+
+  test("useCallStore tracks isScreenSharing and resets on idle", () => {
+    useCallStore.getState().resetCall();
+    useCallStore.getState().applyCallState({
+      phase: "active",
+      call_id: 902,
+      peer_id: "u2",
+      peer_name: "Bob",
+      peer_avatar: null,
+      is_incoming: false,
+      is_muted: false,
+      is_held: false,
+      is_video: true,
+      is_camera_enabled: false,
+      is_screen_sharing: true,
+      peer_muted: false,
+      started_at_ms: 1000,
+      end_reason: null,
+    });
+    expect(useCallStore.getState().isScreenSharing).toBe(true);
+    useCallStore.getState().setVideoStreamActive(true, true);
+    expect(useCallStore.getState().hasLocalVideo).toBe(true);
+
+    useCallStore.getState().applyCallState({
+      phase: "idle",
+      call_id: null,
+      peer_id: null,
+      peer_name: null,
+      peer_avatar: null,
+      is_incoming: false,
+      is_muted: false,
+      is_held: false,
+      is_video: false,
+      is_camera_enabled: false,
+      is_screen_sharing: false,
+      peer_muted: false,
+      started_at_ms: null,
+      end_reason: "normal",
+    });
+    expect(useCallStore.getState().isScreenSharing).toBe(false);
+    expect(useCallStore.getState().hasLocalVideo).toBe(false);
   });
 });

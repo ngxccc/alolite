@@ -529,7 +529,7 @@ impl CallMediaEngine {
                             video.set_camera_enabled(enabled);
                         }
                         MediaLoopCmd::SetScreenShareEnabled(enabled) => {
-                            video.set_camera_enabled(enabled);
+                            video.set_screen_share_enabled(enabled);
                         }
                         MediaLoopCmd::SetCameraDevice(camera_id) => {
                             video.set_camera_device(camera_id);

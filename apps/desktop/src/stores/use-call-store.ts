@@ -18,6 +18,7 @@ interface CallStoreState {
   isHeld: boolean;
   isVideo: boolean;
   isCameraEnabled: boolean;
+  isScreenSharing: boolean;
   isPip: boolean;
   pipDismissed: boolean;
   pipExpanded: boolean;
@@ -92,6 +93,7 @@ export const useCallStore = create<CallStoreState>()(
     isHeld: false,
     isVideo: false,
     isCameraEnabled: false,
+    isScreenSharing: false,
     isPip: false,
     pipDismissed: false,
     pipExpanded: false,
@@ -129,10 +131,11 @@ export const useCallStore = create<CallStoreState>()(
         state.isHeld = snap.is_held;
         state.isVideo = snap.is_video;
         state.isCameraEnabled = snap.is_camera_enabled;
+        state.isScreenSharing = snap.is_screen_sharing;
         if (snap.phase === "idle" || snap.phase === "ending" || callChanged) {
           state.hasRemoteVideo = false;
           state.hasLocalVideo = false;
-        } else if (!snap.is_camera_enabled) {
+        } else if (!snap.is_camera_enabled && !snap.is_screen_sharing) {
           state.hasLocalVideo = false;
         }
         if (snap.phase === "idle" || callChanged) {
@@ -153,7 +156,7 @@ export const useCallStore = create<CallStoreState>()(
           return;
         }
         if (isLocal) {
-          state.hasLocalVideo = active && state.isCameraEnabled;
+          state.hasLocalVideo = active && (state.isCameraEnabled || state.isScreenSharing);
         } else {
           state.hasRemoteVideo = active;
         }
@@ -231,6 +234,7 @@ export const useCallStore = create<CallStoreState>()(
         state.isHeld = false;
         state.isVideo = false;
         state.isCameraEnabled = false;
+        state.isScreenSharing = false;
         state.isPip = false;
         state.pipDismissed = false;
         state.pipExpanded = false;

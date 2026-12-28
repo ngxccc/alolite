@@ -256,6 +256,7 @@ export function ActiveCallBar() {
   const isMuted = useCallStore((s) => s.isMuted);
   const isVideo = useCallStore((s) => s.isVideo);
   const isCameraEnabled = useCallStore((s) => s.isCameraEnabled);
+  const isScreenSharing = useCallStore((s) => s.isScreenSharing);
   const isPip = useCallStore((s) => s.isPip);
   const pipDismissed = useCallStore((s) => s.pipDismissed);
   const nativePipOpen = useCallStore((s) => s.nativePipOpen);
@@ -341,13 +342,9 @@ export function ActiveCallBar() {
     }
   };
 
-  const [screenSharing, setScreenSharing] = useState(false);
-
   const handleToggleScreenShare = async () => {
-    const next = !screenSharing;
     try {
-      await getIpcClient().setCallScreenShareEnabled(next);
-      setScreenSharing(next);
+      await getIpcClient().setCallScreenShareEnabled(!isScreenSharing);
     } catch (err) {
       console.error("Failed to toggle screen share:", err);
       showToast("Không thể bật/tắt chia sẻ màn hình", "error");
@@ -507,10 +504,10 @@ export function ActiveCallBar() {
               render={
                 <Button
                   type="button"
-                  variant={screenSharing ? "secondary" : "ghost"}
+                  variant={isScreenSharing ? "secondary" : "ghost"}
                   size="icon"
-                  aria-label={screenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
-                  aria-pressed={screenSharing}
+                  aria-label={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+                  aria-pressed={isScreenSharing}
                   className="h-8 w-8"
                   onClick={() => void handleToggleScreenShare()}
                 >
@@ -519,7 +516,7 @@ export function ActiveCallBar() {
               }
             />
             <TooltipContent>
-              {screenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+              {isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
             </TooltipContent>
           </Tooltip>
 

@@ -305,6 +305,7 @@ impl CallManager {
             is_held: snap.is_held,
             is_video: snap.is_video,
             is_camera_enabled: snap.is_camera_enabled,
+            is_screen_sharing: snap.is_screen_sharing,
             peer_muted: snap.peer_muted,
             started_at_ms: snap.started_at_ms,
             end_reason: snap.end_reason,

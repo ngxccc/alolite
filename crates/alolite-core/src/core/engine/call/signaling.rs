@@ -732,7 +732,7 @@ impl CallManager {
                 g.session.sess_id().unwrap_or_default().to_string(),
                 g.session.peer_id().unwrap_or_default().to_string(),
                 g.session.is_muted(),
-                g.session.is_camera_enabled(),
+                g.session.is_camera_enabled() || g.session.is_screen_sharing(),
                 g.session.state() == CallState::Ending,
                 ExtendData {
                     server_addr,

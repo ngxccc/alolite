@@ -16,6 +16,7 @@ use super::rtp::{
     route_assembled_video_frames, PliCooldown,
 };
 use super::CallAudioMode;
+use crate::screen::{default_screen_capture_backend, NullScreenCapture, ScreenCaptureBackend};
 use crate::teardown;
 use crate::video::{
     bitrate_for_resolution_fps, packetize_h264_frame, CameraBackend, EncodedVideoFrame, RtpPacer,
@@ -61,8 +62,10 @@ pub(super) struct VideoMediaSession {
     audio_mode: CallAudioMode,
     stop_flag: Arc<AtomicBool>,
     camera_enabled: bool,
+    screen_sharing: bool,
     selected_camera_id: Option<String>,
     video_camera: Option<Box<dyn CameraBackend>>,
+    screen_capture: Option<Box<dyn ScreenCaptureBackend>>,
     video_assembler: VideoAssembler,
     video_srtp_tx: Option<SrtpContext>,
     video_srtp_rx: Option<SrtpContext>,
@@ -184,8 +187,10 @@ impl VideoMediaSession {
             audio_mode: config.audio_mode,
             stop_flag: config.stop,
             camera_enabled: config.init_camera_enabled,
+            screen_sharing: false,
             selected_camera_id: config.init_camera,
             video_camera,
+            screen_capture: None,
             video_assembler: VideoAssembler::new(false),
             video_srtp_tx,
             video_srtp_rx,
@@ -218,7 +223,46 @@ impl VideoMediaSession {
             self.pending_force_keyframe = true;
         } else if !enabled && prev {
             self.video_camera = None;
-            self.video_pacer.clear();
+            if !self.screen_sharing {
+                self.video_pacer.clear();
+            }
+        }
+    }
+
+    pub(super) fn set_screen_share_enabled(&mut self, enabled: bool) {
+        if enabled == self.screen_sharing {
+            return;
+        }
+        if enabled {
+            let mut backend: Box<dyn ScreenCaptureBackend> = match self.audio_mode {
+                CallAudioMode::Null => Box::new(NullScreenCapture::default()),
+                _ => default_screen_capture_backend(),
+            };
+            match backend.open() {
+                Ok(_) => {
+                    self.screen_capture = Some(backend);
+                    self.screen_sharing = true;
+                    self.video_tx_frames = 0;
+                    self.pending_force_keyframe = true;
+                }
+                Err(err) => {
+                    alolite_common::logger::log_tag(
+                        "call::video",
+                        alolite_common::logger::LogLevel::Warn,
+                        &format!("screen capture open failed: {err}"),
+                    );
+                }
+            }
+        } else {
+            if let Some(mut cap) = self.screen_capture.take() {
+                cap.close();
+            }
+            self.screen_sharing = false;
+            if self.camera_enabled {
+                self.pending_force_keyframe = true;
+            } else {
+                self.video_pacer.clear();
+            }
         }
     }
 
@@ -313,33 +357,38 @@ impl VideoMediaSession {
             None
         };
 
-        if self.camera_enabled && !held {
-            if let Some(cam) = self.video_camera.as_mut() {
-                if let Ok(Some(frame)) = cam.read_frame() {
-                    let _ = self.video_hub.publish_yuv(true, &frame);
-                    if has_route {
-                        let next_bps = bitrate_for_resolution_fps(
-                            frame.width,
-                            frame.height,
-                            DEFAULT_VIDEO_FPS,
-                        );
-                        if next_bps != self.video_target_bitrate {
-                            self.video_target_bitrate = next_bps;
-                            self.video_pacer.set_bitrate_bps(next_bps);
-                        }
-                        let periodic_key = self.video_tx_frames == 0
-                            || self.video_tx_frames == 24
-                            || self
-                                .video_tx_frames
-                                .is_multiple_of(KEYFRAME_INTERVAL_FRAMES);
-                        let force_key = self.pending_force_keyframe || periodic_key;
-                        if let Some(ref enc_job_tx) = self.enc_job_tx {
-                            if enc_job_tx
-                                .try_send((frame, force_key, self.video_target_bitrate))
-                                .is_ok()
-                            {
-                                self.pending_force_keyframe = false;
-                            }
+        if (self.screen_sharing || self.camera_enabled) && !held {
+            let next_frame = if self.screen_sharing {
+                self.screen_capture
+                    .as_mut()
+                    .and_then(|cap| cap.read_frame().ok().flatten())
+                    .map(VideoFrame::from_i420)
+            } else {
+                self.video_camera
+                    .as_mut()
+                    .and_then(|cam| cam.read_frame().ok().flatten())
+            };
+            if let Some(frame) = next_frame {
+                let _ = self.video_hub.publish_yuv(true, &frame);
+                if has_route {
+                    let next_bps =
+                        bitrate_for_resolution_fps(frame.width, frame.height, DEFAULT_VIDEO_FPS);
+                    if next_bps != self.video_target_bitrate {
+                        self.video_target_bitrate = next_bps;
+                        self.video_pacer.set_bitrate_bps(next_bps);
+                    }
+                    let periodic_key = self.video_tx_frames == 0
+                        || self.video_tx_frames == 24
+                        || self
+                            .video_tx_frames
+                            .is_multiple_of(KEYFRAME_INTERVAL_FRAMES);
+                    let force_key = self.pending_force_keyframe || periodic_key;
+                    if let Some(ref enc_job_tx) = self.enc_job_tx {
+                        if enc_job_tx
+                            .try_send((frame, force_key, self.video_target_bitrate))
+                            .is_ok()
+                        {
+                            self.pending_force_keyframe = false;
                         }
                     }
                 }
@@ -360,7 +409,7 @@ impl VideoMediaSession {
         p2p: &mut P2pController,
         now: Instant,
     ) -> Vec<P2pOutbound> {
-        if !self.camera_enabled || held {
+        if (!self.camera_enabled && !self.screen_sharing) || held {
             return Vec::new();
         }
         self.video_tx_frames = self.video_tx_frames.saturating_add(1);

@@ -1370,3 +1370,67 @@ async fn call_manager_accepts_incoming_video_invite_and_tracks_camera_conf() {
     assert_eq!(mgr.snapshot().phase, CallPhase::Idle);
     assert!(!mgr.state.lock().unwrap().peer_camera_enabled);
 }
+
+#[tokio::test]
+async fn screen_share_updates_snapshot_and_preserves_camera_state() {
+    let signaling = Arc::new(FakeCallSignalingTransport::default());
+    let sink = Arc::new(RecordingCallSink(StdMutex::new(Vec::new())));
+    let mgr = Arc::new(CallManager::with_wiring(
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        CallAudioMode::Null,
+        Arc::clone(&signaling) as Arc<dyn CallSignalingTransport>,
+        None,
+        Arc::clone(&sink) as Arc<dyn CoreEventSink>,
+    ));
+
+    mgr.handle_signal_with_peer(
+        CallSignalWireData::from_value(&serde_json::json!({
+            "cmd": 401,
+            "callId": 9301,
+            "sessId": "sess-9301",
+            "callerId": "peer-screen",
+            "isVideo": 0,
+            "extendData": { "srtpMode": 0 }
+        })),
+        Some((Some("Peer Screen".into()), None)),
+    )
+    .await;
+
+    mgr.answer_call(true).await.unwrap();
+    let ready_effs = {
+        let mut g = mgr.state.lock().unwrap();
+        g.session
+            .apply(CallEvent::MediaReady { call_id: 9301 })
+            .unwrap()
+    };
+    mgr.execute_call_effects(ready_effs).await;
+
+    mgr.set_camera_enabled(true).await.unwrap();
+    mgr.set_screen_share_enabled(true).await.unwrap();
+    let snap = mgr.snapshot();
+    assert!(snap.is_screen_sharing);
+    assert!(snap.is_camera_enabled);
+    assert!(snap.is_video);
+    assert!(signaling
+        .sent
+        .lock()
+        .unwrap()
+        .contains(&CallSignalCode::Conf));
+    assert!(sink.0.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        CoreEvent::CallStateChanged {
+            is_screen_sharing: true,
+            ..
+        }
+    )));
+
+    mgr.set_screen_share_enabled(false).await.unwrap();
+    let snap_after = mgr.snapshot();
+    assert!(!snap_after.is_screen_sharing);
+    assert!(snap_after.is_camera_enabled);
+
+    mgr.end_call().await.unwrap();
+    assert!(!mgr.snapshot().is_screen_sharing);
+}
