@@ -95,6 +95,18 @@ opt-level = 3
 
 # Keep file and line numbers in backtraces while staying smaller and faster than full debuginfo.
 # For local variables in a debugger, set CARGO_PROFILE_DEV_DEBUG=full.
+
+# Legacy x86-64-v2 release profile (Intel Nehalem..Ivy Bridge, SSE4.2/POPCNT).
+# Build with: RUSTFLAGS="-C target-cpu=x86-64-v2" cargo build --profile release-legacy
+[profile.release-legacy]
+inherits = "release"
+
+# Modern x86-64-v3 release profile (Intel Haswell+ / AMD Zen+, AVX2/FMA/BMI1/2).
+# Build with: RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --profile release-v3
+[profile.release-v3]
+inherits = "release"
+opt-level = 3
+
 [profile.dev]
 debug = "line-tables-only"
 
