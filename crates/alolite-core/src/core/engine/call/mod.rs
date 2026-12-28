@@ -18,6 +18,7 @@ use alolite_protocol::call::signaling::{
 use alolite_protocol::call::{CallDirection, CallEndReason, CallSession, CallState};
 use alolite_protocol::session::Session;
 
+mod group_sfu;
 mod media;
 mod signaling;
 #[cfg(test)]
@@ -510,7 +511,7 @@ impl CoreEngine {
     pub fn parse_group_call_ws_event(
         &self,
         value: &serde_json::Value,
-    ) -> Option<alolite_protocol::call::GroupCallEvent> {
-        alolite_protocol::call::GroupCallEvent::from_ws_value(value)
+    ) -> Option<alolite_protocol::call::group::GroupCallEvent> {
+        alolite_protocol::call::group::GroupCallEvent::from_ws_value(value)
     }
 }
