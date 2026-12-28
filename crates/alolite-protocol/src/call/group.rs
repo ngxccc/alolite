@@ -299,3 +299,171 @@ impl GroupCallSession {
 #[cfg(test)]
 #[path = "group_tests.rs"]
 mod tests;
+
+async fn post_group_cmd(
+    session: &crate::session::Session,
+    cmd_id: u32,
+    params: Value,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    let spec = crate::registry::lookup_command(cmd_id)
+        .ok_or_else(|| anyhow::anyhow!("missing group voicecall command {cmd_id}"))?;
+    super::signaling::get_voicecall(session, spec, params, true).await
+}
+
+pub async fn group_request(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    member_ids: &[String],
+    is_video: bool,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12434,
+        build_group_request_params(group_id, call_id, member_ids, is_video),
+    )
+    .await
+}
+
+pub async fn group_add_user(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    user_ids: &[String],
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12435,
+        build_group_add_user_params(group_id, call_id, user_ids),
+    )
+    .await
+}
+
+pub async fn group_answer(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    status: i32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12436,
+        build_group_answer_params(group_id, call_id, status),
+    )
+    .await
+}
+
+pub async fn group_cancel(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(session, 12437, build_group_cancel_params(group_id, call_id)).await
+}
+
+pub async fn group_end_call(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12438,
+        build_group_end_call_params(group_id, call_id),
+    )
+    .await
+}
+
+pub async fn group_ring_ring(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    status: i32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12439,
+        build_group_ring_ring_params(group_id, call_id, status),
+    )
+    .await
+}
+
+pub async fn group_join(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    is_video: bool,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12043,
+        build_group_join_params(group_id, call_id, is_video),
+    )
+    .await
+}
+
+pub async fn group_sharescreen(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    enabled: bool,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12044,
+        build_group_sharescreen_params(group_id, call_id, enabled),
+    )
+    .await
+}
+
+pub async fn group_state(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(session, 12445, build_group_state_params(group_id, call_id)).await
+}
+
+pub async fn group_finish(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(session, 12446, build_group_finish_params(group_id, call_id)).await
+}
+
+pub async fn group_notify(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    data: Value,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12447,
+        build_group_notify_params(group_id, call_id, data),
+    )
+    .await
+}
+
+pub async fn group_ping(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(session, 12097, build_group_ping_params(group_id, call_id)).await
+}
+
+pub async fn group_broadcast(
+    session: &crate::session::Session,
+    group_id: &str,
+    call_id: u32,
+    data: Value,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    post_group_cmd(
+        session,
+        12098,
+        build_group_broadcast_params(group_id, call_id, data),
+    )
+    .await
+}
