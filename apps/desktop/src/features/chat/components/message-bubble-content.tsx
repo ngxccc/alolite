@@ -116,7 +116,7 @@ export function MessageBubbleContent({
         callCard={bubble.callCard}
         onCallBack={
           canCallBack
-            ? () => void onStartCall(thread.id, thread.name || null, thread.avatar ?? null)
+            ? () => onStartCall(thread.id, thread.name || null, thread.avatar ?? null)
             : undefined
         }
       />
