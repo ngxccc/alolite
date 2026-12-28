@@ -48,3 +48,12 @@ Optional environment variables for Tier 3:
 - **Strictly read-only**: Never send messages, mutate contacts, or alter account state in `core_contract_live.rs`.
 - **Zero secret or PII logging**: Never print cookies, `zpw_sek`, `zpw_enk`, phone numbers, display names, or message bodies — log only status codes, booleans, lengths, and counts.
 - Always run with `--test-threads=1` to avoid triggering upstream rate limits.
+
+## Mandatory E2E Policy for `feat` PRs
+
+To prevent future refactors from silently breaking shipped features, CI enforces `scripts/pr-feat-e2e-gate.ts` on every pull request whose title starts with `feat`:
+
+- **Rust production changes** (`crates/*/src/**/*.rs`) must add or update **Tier 1** E2E coverage (`crates/alolite-core/tests/core_e2e/` or `crates/*/tests/*_e2e.rs`).
+- **Desktop UI production changes** (`apps/desktop/src/**/*.{ts,tsx}`) must add or update **Tier 2** E2E coverage (`apps/desktop/test/e2e/*.spec.ts`).
+- **Cross-layer features** touching both Rust and Desktop UI must include **both** Tier 1 and Tier 2 E2E tests.
+- **Explicit exemption (scaffolding / driver-only PRs)**: If a `feat` PR genuinely has no user-facing or wire-level E2E entrypoint yet, declare `E2E-Exempt: <concrete justification (>= 10 chars)>` in the PR body. CI will pass with a visible warning and summary entry for reviewers.
