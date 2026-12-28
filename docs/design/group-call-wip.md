@@ -16,6 +16,12 @@ This document tracks the incremental scaffolding for group voice/video calls in 
 - `apps/desktop/src/features/call/components/group-call-grid.tsx`:
   - Reusable `GroupCallGrid` tile component sharing `UserAvatar` and styling with 1-1 calls.
 
+## SFU `srtpNoSeq` Wire Profile (verified from `zalo-for-linux`)
+
+- RTP header (`seq`, `ssrc`) remains visible in plaintext.
+- SRTP packet index is always **`0`** (`roc = 0, seq = 0` when deriving the AES-CM IV).
+- No authentication tag is appended; payload bytes `rtp[header_len..]` are decrypted directly with AES-CM.
+
 ## Remaining Work
 
 - Async HTTP wrappers using `Session` (`get_voicecall`).
