@@ -140,4 +140,39 @@ mod tests {
         let share = build_group_sharescreen_params("g-123", 42, true);
         assert_eq!(share["isShareScreen"], 1);
     }
+
+    #[test]
+    fn group_call_state_serde_roundtrip() {
+        for state in [
+            GroupCallState::Idle,
+            GroupCallState::OutgoingRinging,
+            GroupCallState::IncomingRinging,
+            GroupCallState::Joined,
+            GroupCallState::Ending,
+        ] {
+            let encoded = serde_json::to_string(&state).unwrap();
+            let decoded: GroupCallState = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, state);
+        }
+    }
+
+    #[test]
+    fn group_call_builders_cover_audio_video_and_edge_cases() {
+        let audio_req_call = build_group_request_call_params("g-1", 100, false);
+        assert_eq!(audio_req_call["typeRequest"], 1);
+
+        let video_req = build_group_request_params("g-1", 100, &[], true);
+        assert_eq!(video_req["members"].as_array().unwrap().len(), 0);
+        assert_eq!(video_req["isVideo"], 1);
+
+        let decline_rr = build_group_ring_ring_params("g-1", 100, 3);
+        assert_eq!(decline_rr["status"], 3);
+
+        let stop_share = build_group_sharescreen_params("g-1", 100, false);
+        assert_eq!(stop_share["isShareScreen"], 0);
+
+        let nested = serde_json::json!({"kind": "mute", "muted": true});
+        let bcast = build_group_broadcast_params("g-1", 100, nested.clone());
+        assert_eq!(bcast["data"], nested);
+    }
 }
