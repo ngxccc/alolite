@@ -1,7 +1,22 @@
+mod mutations;
+mod wire;
+
+pub use mutations::{
+    add_group_admin, change_group_owner, create_group, disperse_group, invite_group_members,
+    leave_group, remove_group_admin, remove_group_member, update_group_name, update_group_settings,
+    CreateGroupResult,
+};
+#[cfg(test)]
+use mutations::{
+    build_create_group_params, build_invite_members_params, build_update_group_settings_params,
+};
+pub use wire::{
+    GroupInfoWireData, GroupProfilesWireData, GroupSettingWireData, MiniProfileWireData,
+};
+
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::messaging::threads::{
@@ -12,155 +27,7 @@ use crate::session::Session;
 use crate::wire::{obj, require_login, strip_group_prefix, unwrap_data};
 use alolite_common::strip_vn_diacritics;
 
-fn value_str(v: &Value) -> Option<String> {
-    if let Some(s) = v.as_str() {
-        if !s.is_empty() {
-            return Some(s.to_string());
-        }
-    }
-    if let Some(n) = v.as_i64() {
-        return Some(n.to_string());
-    }
-    if let Some(n) = v.as_u64() {
-        return Some(n.to_string());
-    }
-    None
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GroupInfoWireData {
-    pub name: Option<Value>,
-    #[serde(rename = "groupName")]
-    pub group_name: Option<Value>,
-    #[serde(rename = "displayName")]
-    pub display_name_field: Option<Value>,
-    #[serde(rename = "fullAvt")]
-    pub full_avt: Option<Value>,
-    pub avt: Option<Value>,
-    pub avatar: Option<Value>,
-    #[serde(rename = "totalMember")]
-    pub total_member: Option<Value>,
-    #[serde(rename = "memVerList")]
-    pub mem_ver_list: Vec<Value>,
-    #[serde(rename = "creatorId")]
-    pub creator_id: Option<Value>,
-    #[serde(rename = "adminIds")]
-    pub admin_ids: Vec<Value>,
-    pub setting: Option<GroupSettingWireData>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GroupSettingWireData {
-    #[serde(rename = "blockName")]
-    pub block_name: Option<Value>,
-    #[serde(rename = "setTopicOnly")]
-    pub set_topic_only: Option<Value>,
-    #[serde(rename = "lockCreatePost")]
-    pub lock_create_post: Option<Value>,
-    #[serde(rename = "lockCreatePoll")]
-    pub lock_create_poll: Option<Value>,
-    #[serde(rename = "lockSendMsg")]
-    pub lock_send_msg: Option<Value>,
-    #[serde(rename = "joinAppr")]
-    pub join_appr: Option<Value>,
-    #[serde(rename = "signAdminMsg")]
-    pub sign_admin_msg: Option<Value>,
-    #[serde(rename = "enableMsgHistory")]
-    pub enable_msg_history: Option<Value>,
-    #[serde(rename = "lockViewMember")]
-    pub lock_view_member: Option<Value>,
-}
-
-fn wire_flag_bool(v: Option<&Value>) -> bool {
-    match v {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
-        Some(Value::String(s)) => matches!(s.trim(), "1" | "true"),
-        _ => false,
-    }
-}
-
-impl GroupSettingWireData {
-    pub fn to_group_settings(&self) -> crate::messaging::GroupSettings {
-        crate::messaging::GroupSettings {
-            block_name: wire_flag_bool(self.block_name.as_ref()),
-            set_topic_only: wire_flag_bool(self.set_topic_only.as_ref()),
-            lock_create_post: wire_flag_bool(self.lock_create_post.as_ref()),
-            lock_create_poll: wire_flag_bool(self.lock_create_poll.as_ref()),
-            lock_send_msg: wire_flag_bool(self.lock_send_msg.as_ref()),
-            join_appr: wire_flag_bool(self.join_appr.as_ref()),
-            sign_admin_msg: wire_flag_bool(self.sign_admin_msg.as_ref()),
-            enable_msg_history: wire_flag_bool(self.enable_msg_history.as_ref()),
-            lock_view_member: wire_flag_bool(self.lock_view_member.as_ref()),
-        }
-    }
-}
-
-impl GroupInfoWireData {
-    pub fn display_name(&self) -> Option<String> {
-        [&self.name, &self.group_name, &self.display_name_field]
-            .into_iter()
-            .find_map(|v| v.as_ref().and_then(value_str))
-            .filter(|s| !s.is_empty())
-    }
-
-    pub fn avatar(&self) -> Option<String> {
-        [&self.full_avt, &self.avt, &self.avatar]
-            .into_iter()
-            .find_map(|v| v.as_ref().and_then(value_str))
-            .filter(|u| !u.ends_with("/default"))
-    }
-
-    pub fn total_member(&self) -> usize {
-        self.total_member
-            .as_ref()
-            .and_then(Value::as_u64)
-            .map(|n| n as usize)
-            .unwrap_or(0)
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MiniProfileWireData {
-    #[serde(rename = "zaloName")]
-    pub zalo_name: Option<Value>,
-    #[serde(rename = "displayName")]
-    pub display_name: Option<Value>,
-    #[serde(rename = "name")]
-    pub name: Option<Value>,
-    #[serde(rename = "display_name")]
-    pub display_name_snake: Option<Value>,
-    #[serde(rename = "avatar")]
-    pub avatar_url: Option<Value>,
-    #[serde(rename = "avt")]
-    pub avt: Option<Value>,
-    #[serde(rename = "profile_avatar")]
-    pub profile_avatar: Option<Value>,
-}
-
-impl MiniProfileWireData {
-    pub fn display_name(&self) -> Option<String> {
-        [
-            &self.zalo_name,
-            &self.display_name,
-            &self.name,
-            &self.display_name_snake,
-        ]
-        .into_iter()
-        .find_map(|v| v.as_ref().and_then(value_str))
-        .filter(|s| !s.is_empty())
-    }
-
-    pub fn avatar(&self) -> Option<String> {
-        [&self.avatar_url, &self.avt, &self.profile_avatar]
-            .into_iter()
-            .find_map(|v| v.as_ref().and_then(value_str))
-            .filter(|u| !u.is_empty() && !u.ends_with("/default"))
-    }
-}
+use wire::value_str;
 
 pub async fn get_group_history(s: &Session, group_id: &str, count: u32) -> Result<Value> {
     require_login(s)?;
@@ -194,46 +61,6 @@ pub async fn get_group_history_raw(s: &Session, grid: &str, count: u32) -> Resul
         "groups::get_group_history_raw::encoded_params",
     )
     .await
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GroupProfilesWireData {
-    #[serde(rename = "gridInfoMap")]
-    pub grid_info_map: Map<String, Value>,
-    #[serde(rename = "removedsGroup")]
-    pub removeds_group: Vec<Value>,
-}
-
-impl GroupProfilesWireData {
-    /// Non-object entries degrade to `Default` instead of failing the batch.
-    pub fn typed_info_map(&self) -> BTreeMap<String, GroupInfoWireData> {
-        self.grid_info_map
-            .iter()
-            .map(|(k, v)| {
-                let parsed = match serde_json::from_value::<GroupInfoWireData>(v.clone()) {
-                    Ok(g) => g,
-                    Err(e) => {
-                        alolite_common::logger::log_error(
-                            "groups::typed_info_map",
-                            &format!("failed to decode group {k}: {e}"),
-                        );
-                        GroupInfoWireData::default()
-                    }
-                };
-                (k.clone(), parsed)
-            })
-            .collect()
-    }
-
-    pub fn removed_ids(&self) -> HashSet<String> {
-        self.removeds_group
-            .iter()
-            .filter_map(value_str)
-            .map(|id| strip_group_prefix(&id).to_string())
-            .filter(|id| !id.is_empty())
-            .collect()
-    }
 }
 
 pub async fn fetch_group_profiles(
@@ -539,12 +366,12 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
     let _ = resolve_thread_names_with_removed(s, threads).await;
 }
 
-/// Resolves missing display names, avatars, and member lists, returning any group IDs
-/// reported by the server in `removedsGroup`.
-pub async fn resolve_thread_names_with_removed(
-    s: &Session,
-    threads: &mut [Thread],
-) -> HashSet<String> {
+fn is_numeric_uid(val: &str) -> bool {
+    let trimmed = val.trim();
+    trimmed.len() >= 6 && trimmed.chars().all(|c| c.is_ascii_digit())
+}
+
+async fn resolve_dm_thread_profiles(s: &Session, threads: &mut [Thread]) {
     let unknown_ids: Vec<String> = threads
         .iter()
         .filter(|t| {
@@ -557,62 +384,25 @@ pub async fn resolve_thread_names_with_removed(
         .map(|t| t.id.clone())
         .collect();
 
-    if !unknown_ids.is_empty() {
-        for chunk in unknown_ids.chunks(50) {
-            if let Ok(profiles) = get_mini_profiles(s, chunk).await {
-                for t in threads.iter_mut() {
-                    if let Some(p) = profiles.get(&t.id) {
-                        if t.name.starts_with("Người dùng ") || t.name.is_empty() {
-                            if let Some(name) = p.display_name() {
-                                if !name.is_empty() {
-                                    t.name = name;
-                                }
-                            }
+    for chunk in unknown_ids.chunks(50) {
+        if let Ok(profiles) = get_mini_profiles(s, chunk).await {
+            for t in threads.iter_mut() {
+                if let Some(p) = profiles.get(&t.id) {
+                    if t.name.starts_with("Người dùng ") || t.name.is_empty() {
+                        if let Some(name) = p.display_name().filter(|n| !n.is_empty()) {
+                            t.name = name;
                         }
-                        if let Some(ava) = p.avatar() {
-                            if !ava.is_empty() {
-                                t.avatar = Some(ava);
-                            }
-                        }
+                    }
+                    if let Some(ava) = p.avatar().filter(|a| !a.is_empty()) {
+                        t.avatar = Some(ava);
                     }
                 }
             }
         }
     }
+}
 
-    let is_numeric_uid = |val: &str| -> bool {
-        let trimmed = val.trim();
-        trimmed.len() >= 6 && trimmed.chars().all(|c| c.is_ascii_digit())
-    };
-
-    let unknown_group_ids: Vec<String> = threads
-        .iter()
-        .filter(|t| {
-            t.is_group
-                && (is_generic_thread_name(&t.name)
-                    || t.preview.is_empty()
-                    || t.avatar.as_deref().unwrap_or("").is_empty()
-                    || t.presentation.member_count.is_none()
-                    || t.presentation.members.is_empty()
-                    || t.presentation.group_settings.is_none())
-        })
-        .map(|t| t.id.clone())
-        .collect();
-
-    let mut all_profiles: BTreeMap<String, MiniProfileWireData> = BTreeMap::new();
-    if let Some(login) = s.login.as_ref() {
-        if !login.uin.is_empty() && !login.display_name.is_empty() {
-            all_profiles.insert(
-                login.uin.clone(),
-                MiniProfileWireData {
-                    display_name: Some(Value::String(login.display_name.clone())),
-                    avatar_url: Some(Value::String(login.avatar.clone())),
-                    ..Default::default()
-                },
-            );
-        }
-    }
-
+fn collect_needed_member_uids(threads: &mut [Thread]) -> Vec<String> {
     let mut need_mem_uids: Vec<String> = Vec::new();
     for t in threads.iter_mut() {
         for m in &mut t.messages {
@@ -636,164 +426,125 @@ pub async fn resolve_thread_names_with_removed(
             }
         }
     }
+    need_mem_uids
+}
 
-    let mut group_info_map: BTreeMap<String, GroupInfoWireData> = BTreeMap::new();
-    let mut removed_group_ids: HashSet<String> = HashSet::new();
-    if !unknown_group_ids.is_empty() {
-        for chunk in unknown_group_ids.chunks(50) {
-            match fetch_group_profiles(s, chunk).await {
-                Ok((info_map, rem_ids)) => {
-                    removed_group_ids.extend(rem_ids);
-                    for (k, v) in info_map {
-                        let (all_mids, _) = extract_all_group_member_ids(&v);
-                        for uid in all_mids {
-                            if !need_mem_uids.iter().any(|x| x == &uid) {
-                                need_mem_uids.push(uid);
-                            }
-                        }
-                        group_info_map.insert(k, v);
-                    }
-                }
-                Err(e) => {
-                    alolite_common::logger::log_error(
-                        "groups::resolve_thread_names::fetch_group_profiles",
-                        &e.to_string(),
-                    );
+fn apply_group_info_to_thread(
+    t: &mut Thread,
+    info: &GroupInfoWireData,
+    all_profiles: &BTreeMap<String, MiniProfileWireData>,
+) {
+    if let Some(name) = info.display_name().filter(|n| !n.is_empty()) {
+        t.name = name;
+    }
+    if let Some(avt) = info.avatar() {
+        t.avatar = Some(avt);
+    } else {
+        let cur = t.avatar.as_deref().unwrap_or("");
+        if cur.is_empty() || cur.starts_with("multi:") {
+            let (mids, tot) = extract_group_member_ids(info);
+            if let Some(multi_s) = format_multi_group_avatar(&t.name, &mids, tot, all_profiles) {
+                if should_replace_avatar(t.avatar.as_deref(), Some(&multi_s)) {
+                    t.avatar = Some(multi_s);
                 }
             }
         }
     }
-
-    if !need_mem_uids.is_empty() {
-        for mchunk in need_mem_uids.chunks(50) {
-            if let Ok(mp) = get_mini_profiles(s, mchunk).await {
-                for (k, v) in mp {
-                    all_profiles.insert(k, v);
-                }
-            }
+    if let Some(creator) = info
+        .creator_id
+        .as_ref()
+        .and_then(value_str)
+        .filter(|id| id != "0")
+    {
+        t.presentation.creator_id = Some(creator);
+    }
+    t.presentation.admin_ids = info
+        .admin_ids
+        .iter()
+        .filter_map(value_str)
+        .filter(|id| id != "0")
+        .collect();
+    if let Some(setting) = info.setting.as_ref() {
+        t.presentation.group_settings = Some(setting.to_group_settings());
+    }
+    let (all_mids, tot) = extract_all_group_member_ids(info);
+    if tot > 0 {
+        t.presentation.member_count = Some(tot as u64);
+        if t.preview.is_empty() {
+            t.preview = format!("Nhóm · {tot} thành viên");
         }
     }
-
-    for t in threads.iter_mut() {
-        if t.is_group {
-            let clean_id = strip_group_prefix(&t.id).to_string();
-            if let Some(info) = group_info_map
-                .get(&t.id)
-                .or_else(|| group_info_map.get(&clean_id))
-            {
-                if let Some(name) = info.display_name() {
-                    if !name.is_empty() {
-                        t.name = name;
-                    }
+    for uid in all_mids {
+        if let Some(p) = all_profiles.get(&uid) {
+            let name = p.display_name().unwrap_or_else(|| uid.clone());
+            let avatar = p.avatar();
+            if let Some(existing_mem) = t.presentation.members.iter_mut().find(|m| m.id == uid) {
+                if !name.is_empty() {
+                    existing_mem.name = name;
                 }
-                if let Some(avt) = info.avatar() {
-                    t.avatar = Some(avt);
-                } else {
-                    let cur = t.avatar.as_deref().unwrap_or("");
-                    if cur.is_empty() || cur.starts_with("multi:") {
-                        let (mids, tot) = extract_group_member_ids(info);
-                        if let Some(multi_s) =
-                            format_multi_group_avatar(&t.name, &mids, tot, &all_profiles)
-                        {
-                            if should_replace_avatar(t.avatar.as_deref(), Some(&multi_s)) {
-                                t.avatar = Some(multi_s);
-                            }
-                        }
-                    }
+                if avatar.is_some() {
+                    existing_mem.avatar = avatar;
                 }
-                if let Some(creator) = info
-                    .creator_id
-                    .as_ref()
-                    .and_then(value_str)
-                    .filter(|id| id != "0")
-                {
-                    t.presentation.creator_id = Some(creator);
-                }
-                let admins: Vec<String> = info
-                    .admin_ids
-                    .iter()
-                    .filter_map(value_str)
-                    .filter(|id| id != "0")
-                    .collect();
-                t.presentation.admin_ids = admins;
-                if let Some(setting) = info.setting.as_ref() {
-                    t.presentation.group_settings = Some(setting.to_group_settings());
-                }
-                let (all_mids, tot) = extract_all_group_member_ids(info);
-                if tot > 0 {
-                    t.presentation.member_count = Some(tot as u64);
-                    if t.preview.is_empty() {
-                        t.preview = format!("Nhóm · {tot} thành viên");
-                    }
-                }
-                for uid in all_mids {
-                    if let Some(p) = all_profiles.get(&uid) {
-                        let name = p.display_name().unwrap_or_else(|| uid.clone());
-                        let avatar = p.avatar();
-                        if let Some(existing_mem) =
-                            t.presentation.members.iter_mut().find(|m| m.id == uid)
-                        {
-                            if !name.is_empty() {
-                                existing_mem.name = name;
-                            }
-                            if avatar.is_some() {
-                                existing_mem.avatar = avatar;
-                            }
-                        } else {
-                            t.presentation.members.push(SidebarMember {
-                                id: uid,
-                                name,
-                                avatar,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        for m in &mut t.messages {
-            let lookup_uid = if is_numeric_uid(&m.sender) {
-                Some(m.sender.trim().to_string())
             } else {
-                m.sender_id.clone().filter(|sid| is_numeric_uid(sid))
-            };
-            if let Some(uid) = lookup_uid {
-                if m.sender_id.is_none() {
-                    m.sender_id = Some(uid.clone());
+                t.presentation.members.push(SidebarMember {
+                    id: uid,
+                    name,
+                    avatar,
+                });
+            }
+        }
+    }
+}
+
+fn resolve_thread_message_senders(
+    t: &mut Thread,
+    all_profiles: &BTreeMap<String, MiniProfileWireData>,
+) {
+    for m in &mut t.messages {
+        let lookup_uid = if is_numeric_uid(&m.sender) {
+            Some(m.sender.trim().to_string())
+        } else {
+            m.sender_id.clone().filter(|sid| is_numeric_uid(sid))
+        };
+        if let Some(uid) = lookup_uid {
+            if m.sender_id.is_none() {
+                m.sender_id = Some(uid.clone());
+            }
+            if let Some(p) = all_profiles.get(&uid) {
+                if let Some(name) = p.display_name() {
+                    if !name.is_empty() {
+                        m.sender = name.clone();
+                    }
+                    let avatar = p.avatar();
+                    if t.is_group && !t.presentation.members.iter().any(|mem| mem.id == uid) {
+                        t.presentation.members.push(SidebarMember {
+                            id: uid,
+                            name,
+                            avatar,
+                        });
+                    }
                 }
-                if let Some(p) = all_profiles.get(&uid) {
-                    if let Some(name) = p.display_name() {
-                        if !name.is_empty() {
-                            m.sender = name.clone();
-                        }
-                        let avatar = p.avatar();
-                        if t.is_group && !t.presentation.members.iter().any(|mem| mem.id == uid) {
-                            t.presentation.members.push(SidebarMember {
-                                id: uid,
-                                name,
-                                avatar,
-                            });
-                        }
-                    }
-                } else if let Some(mem) = t.presentation.members.iter().find(|mem| mem.id == uid) {
-                    if !mem.name.is_empty() && !is_numeric_uid(&mem.name) {
-                        m.sender = mem.name.clone();
-                    }
+            } else if let Some(mem) = t.presentation.members.iter().find(|mem| mem.id == uid) {
+                if !mem.name.is_empty() && !is_numeric_uid(&mem.name) {
+                    m.sender = mem.name.clone();
                 }
             }
-            if let Some(rs) = m.reply_to_sender.clone() {
-                if is_numeric_uid(&rs) {
-                    if let Some(p) = all_profiles.get(rs.trim()) {
-                        if let Some(name) = p.display_name() {
-                            if !name.is_empty() {
-                                m.reply_to_sender = Some(name);
-                            }
-                        }
-                    }
+        }
+        if let Some(rs) = m.reply_to_sender.clone() {
+            if is_numeric_uid(&rs) {
+                if let Some(name) = all_profiles
+                    .get(rs.trim())
+                    .and_then(MiniProfileWireData::display_name)
+                    .filter(|n| !n.is_empty())
+                {
+                    m.reply_to_sender = Some(name);
                 }
             }
         }
     }
+}
+
+fn synthesize_fallback_group_avatars(threads: &mut [Thread]) {
     let known_contacts: Vec<(String, String)> = threads
         .iter()
         .filter(|t| {
@@ -839,271 +590,90 @@ pub async fn resolve_thread_names_with_removed(
             }
         }
     }
+}
+
+/// Resolves missing display names, avatars, and member lists, returning any group IDs
+/// reported by the server in `removedsGroup`.
+pub async fn resolve_thread_names_with_removed(
+    s: &Session,
+    threads: &mut [Thread],
+) -> HashSet<String> {
+    resolve_dm_thread_profiles(s, threads).await;
+
+    let unknown_group_ids: Vec<String> = threads
+        .iter()
+        .filter(|t| {
+            t.is_group
+                && (is_generic_thread_name(&t.name)
+                    || t.preview.is_empty()
+                    || t.avatar.as_deref().unwrap_or("").is_empty()
+                    || t.presentation.member_count.is_none()
+                    || t.presentation.members.is_empty()
+                    || t.presentation.group_settings.is_none())
+        })
+        .map(|t| t.id.clone())
+        .collect();
+
+    let mut all_profiles: BTreeMap<String, MiniProfileWireData> = BTreeMap::new();
+    if let Some(login) = s.login.as_ref() {
+        if !login.uin.is_empty() && !login.display_name.is_empty() {
+            all_profiles.insert(
+                login.uin.clone(),
+                MiniProfileWireData {
+                    display_name: Some(Value::String(login.display_name.clone())),
+                    avatar_url: Some(Value::String(login.avatar.clone())),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    let mut need_mem_uids = collect_needed_member_uids(threads);
+    let mut group_info_map: BTreeMap<String, GroupInfoWireData> = BTreeMap::new();
+    let mut removed_group_ids: HashSet<String> = HashSet::new();
+    for chunk in unknown_group_ids.chunks(50) {
+        match fetch_group_profiles(s, chunk).await {
+            Ok((info_map, rem_ids)) => {
+                removed_group_ids.extend(rem_ids);
+                for (k, v) in info_map {
+                    let (all_mids, _) = extract_all_group_member_ids(&v);
+                    for uid in all_mids {
+                        if !need_mem_uids.iter().any(|x| x == &uid) {
+                            need_mem_uids.push(uid);
+                        }
+                    }
+                    group_info_map.insert(k, v);
+                }
+            }
+            Err(e) => {
+                alolite_common::logger::log_error(
+                    "groups::resolve_thread_names::fetch_group_profiles",
+                    &e.to_string(),
+                );
+            }
+        }
+    }
+
+    for mchunk in need_mem_uids.chunks(50) {
+        if let Ok(mp) = get_mini_profiles(s, mchunk).await {
+            all_profiles.extend(mp);
+        }
+    }
+
+    for t in threads.iter_mut() {
+        if t.is_group {
+            let clean_id = strip_group_prefix(&t.id).to_string();
+            if let Some(info) = group_info_map
+                .get(&t.id)
+                .or_else(|| group_info_map.get(&clean_id))
+            {
+                apply_group_info_to_thread(t, info, &all_profiles);
+            }
+        }
+        resolve_thread_message_senders(t, &all_profiles);
+    }
+    synthesize_fallback_group_avatars(threads);
     removed_group_ids
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct CreateGroupDataWireData {
-    #[serde(rename = "groupId", alias = "grid", alias = "gid")]
-    group_id: Option<Value>,
-    #[serde(rename = "existGroup", alias = "isExistGroup")]
-    exist_group: Option<Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CreateGroupResult {
-    pub group_id: String,
-    pub name: String,
-    pub is_existing: bool,
-}
-
-fn build_create_group_params(
-    client_id: u64,
-    name: &str,
-    member_ids: &[String],
-    imei: &str,
-) -> Value {
-    let trimmed = name.trim();
-    let name_changed = if trimmed.is_empty() { 0 } else { 1 };
-    let member_types: Vec<i64> = vec![-1; member_ids.len()];
-    json!({
-        "clientId": client_id,
-        "gname": trimmed,
-        "gdesc": Value::Null,
-        "members": member_ids,
-        "memberTypes": member_types,
-        "nameChanged": name_changed,
-        "createLink": 1,
-        "clientLang": "vi",
-        "imei": imei,
-        "groupType": 1,
-    })
-}
-
-pub async fn create_group(
-    s: &Session,
-    name: &str,
-    member_ids: &[String],
-) -> Result<CreateGroupResult> {
-    require_login(s)?;
-    if name.trim().is_empty() {
-        anyhow::bail!("Group name must not be empty");
-    }
-    let clean_members: Vec<String> = member_ids
-        .iter()
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .collect();
-    if clean_members.is_empty() {
-        anyhow::bail!("Select at least 1 member to create a group");
-    }
-    let client_id = crate::wire::next_client_message_id();
-    let params = build_create_group_params(client_id, name, &clean_members, &s.imei);
-    let dec = s.api_get(registry::group::CREATE_V2, Some(&params)).await?;
-    check_group_api_error(&dec, "Create group failed")?;
-    let root = unwrap_data(&dec);
-    let parsed: CreateGroupDataWireData = serde_json::from_value(root.clone()).unwrap_or_default();
-    let gid = parsed
-        .group_id
-        .as_ref()
-        .and_then(value_str)
-        .ok_or_else(|| anyhow::anyhow!("Server did not return groupId"))?;
-    Ok(CreateGroupResult {
-        group_id: format!("g{}", strip_group_prefix(&gid)),
-        name: if name.trim().is_empty() {
-            format!("Nhóm {}", strip_group_prefix(&gid))
-        } else {
-            name.trim().to_string()
-        },
-        is_existing: wire_flag_bool(parsed.exist_group.as_ref()),
-    })
-}
-
-fn check_group_api_error(dec: &Value, default_msg: &str) -> Result<()> {
-    let env = crate::wire::ErrorEnvelopeWireData::parse(dec);
-    if env.code_opt().unwrap_or(0) != 0 {
-        let code = env.code_opt().unwrap_or(-1);
-        let msg = if env.message().is_empty() {
-            default_msg
-        } else {
-            env.message()
-        };
-        anyhow::bail!("{msg} (code {code})");
-    }
-    Ok(())
-}
-
-pub(crate) fn build_invite_members_params(
-    group_id: &str,
-    member_ids: &[String],
-    imei: &str,
-) -> Value {
-    let clean_gid = strip_group_prefix(group_id);
-    let member_types: Vec<i64> = vec![-1; member_ids.len()];
-    json!({
-        "grid": clean_gid,
-        "members": member_ids,
-        "memberTypes": member_types,
-        "imei": imei,
-        "clientLang": "vi",
-    })
-}
-
-pub async fn invite_group_members(
-    s: &Session,
-    group_id: &str,
-    member_ids: &[String],
-) -> Result<()> {
-    require_login(s)?;
-    let clean_members: Vec<String> = member_ids
-        .iter()
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .collect();
-    if clean_members.is_empty() {
-        anyhow::bail!("Select at least 1 member");
-    }
-    let body = build_invite_members_params(group_id, &clean_members, &s.imei);
-    let dec = s.api_post(registry::group::INVITE_V2, Some(&body)).await?;
-    check_group_api_error(&dec, "Group invite failed")
-}
-
-pub async fn remove_group_member(s: &Session, group_id: &str, member_id: &str) -> Result<()> {
-    require_login(s)?;
-    let body = json!({
-        "grid": strip_group_prefix(group_id),
-        "members": [member_id.trim()],
-        "imei": s.imei,
-    });
-    let dec = s.api_post(registry::group::KICKOUT, Some(&body)).await?;
-    check_group_api_error(&dec, "Group kickout failed")
-}
-
-pub async fn update_group_name(s: &Session, group_id: &str, name: &str) -> Result<()> {
-    require_login(s)?;
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        anyhow::bail!("Group name must not be empty");
-    }
-    let body = json!({
-        "grid": strip_group_prefix(group_id),
-        "gname": trimmed,
-        "imei": s.imei,
-    });
-    let dec = s
-        .api_post(registry::group::UPDATE_INFO, Some(&body))
-        .await?;
-    check_group_api_error(&dec, "Group rename failed")
-}
-
-pub(crate) fn build_update_group_settings_params(
-    group_id: &str,
-    settings: &crate::messaging::GroupSettings,
-    imei: &str,
-) -> Value {
-    let flag = |b: bool| if b { 1 } else { 0 };
-    json!({
-        "grid": strip_group_prefix(group_id),
-        "imei": imei,
-        "blockName": flag(settings.block_name),
-        "setTopicOnly": flag(settings.set_topic_only),
-        "lockCreatePost": flag(settings.lock_create_post),
-        "lockCreatePoll": flag(settings.lock_create_poll),
-        "lockSendMsg": flag(settings.lock_send_msg),
-        "joinAppr": flag(settings.join_appr),
-        "signAdminMsg": flag(settings.sign_admin_msg),
-        "enableMsgHistory": flag(settings.enable_msg_history),
-        "lockViewMember": flag(settings.lock_view_member),
-    })
-}
-
-pub async fn update_group_settings(
-    s: &Session,
-    group_id: &str,
-    settings: &crate::messaging::GroupSettings,
-) -> Result<()> {
-    require_login(s)?;
-    let params = build_update_group_settings_params(group_id, settings, &s.imei);
-    let dec = s
-        .api_get(registry::group::SETTING_UPDATE, Some(&params))
-        .await?;
-    check_group_api_error(&dec, "Group settings update failed")
-}
-
-async fn update_group_admin_role(
-    s: &Session,
-    spec: registry::CommandSpec,
-    group_id: &str,
-    member_id: &str,
-    default_msg: &str,
-) -> Result<()> {
-    require_login(s)?;
-    let params = json!({
-        "grid": strip_group_prefix(group_id),
-        "members": [member_id.trim()],
-        "imei": s.imei,
-    });
-    let dec = s.api_get(spec, Some(&params)).await?;
-    check_group_api_error(&dec, default_msg)
-}
-
-pub async fn add_group_admin(s: &Session, group_id: &str, member_id: &str) -> Result<()> {
-    update_group_admin_role(
-        s,
-        registry::group::ADMINS_ADD,
-        group_id,
-        member_id,
-        "Add group admin failed",
-    )
-    .await
-}
-
-pub async fn remove_group_admin(s: &Session, group_id: &str, member_id: &str) -> Result<()> {
-    update_group_admin_role(
-        s,
-        registry::group::ADMINS_REMOVE,
-        group_id,
-        member_id,
-        "Remove group admin failed",
-    )
-    .await
-}
-
-pub async fn change_group_owner(s: &Session, group_id: &str, new_owner_id: &str) -> Result<()> {
-    require_login(s)?;
-    let body = json!({
-        "grid": strip_group_prefix(group_id),
-        "newAdminId": new_owner_id.trim(),
-        "imei": s.imei,
-        "language": "vi",
-    });
-    let dec = s
-        .api_post(registry::group::CHANGE_OWNER, Some(&body))
-        .await?;
-    check_group_api_error(&dec, "Change group owner failed")
-}
-
-pub async fn leave_group(s: &Session, group_id: &str, silent: bool) -> Result<()> {
-    require_login(s)?;
-    let body = json!({
-        "grids": [strip_group_prefix(group_id)],
-        "imei": s.imei,
-        "silent": if silent { 1 } else { 0 },
-        "language": "vi",
-    });
-    let dec = s.api_post(registry::group::LEAVE, Some(&body)).await?;
-    check_group_api_error(&dec, "Leave group failed")
-}
-
-pub async fn disperse_group(s: &Session, group_id: &str) -> Result<()> {
-    require_login(s)?;
-    let body = json!({
-        "grid": strip_group_prefix(group_id),
-        "imei": s.imei,
-    });
-    let dec = s.api_post(registry::group::DISPERSE, Some(&body)).await?;
-    check_group_api_error(&dec, "Disperse group failed")
 }
 
 #[cfg(test)]

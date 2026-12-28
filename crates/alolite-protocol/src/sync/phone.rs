@@ -49,193 +49,157 @@ pub struct PhoneFetchOutcome {
     pub cancelled: bool,
 }
 
-pub async fn fetch_phone_messages<F>(
+async fn cancel_phone_sync_best_effort(s: &Session, pub_key: &str) {
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort phone sync cancellation signal"
+    )]
+    let _ = cancel_phone_sync(s, pub_key).await;
+}
+
+async fn await_phone_prompt_and_upload<F>(
+    s: &Session,
+    sync_state: &SyncState,
+    pub_key: &str,
+    on_progress: &mut F,
+) -> Result<bool>
+where
+    F: FnMut(f32, PhoneSyncStage, String),
+{
+    let mut temp_key = sync_state.latest_mobile_temp_key();
+    let mut retried_empty_temp_key = false;
+    let mut confirmed = false;
+
+    'prompt_attempt: loop {
+        sync_state.set_last_mobile_sync_status(None);
+        sync_state.set_last_mobile_sync_stage(None);
+        let (frac, label) = if retried_empty_temp_key {
+            (0.08, "Đang gửi lại yêu cầu xác nhận…")
+        } else {
+            (0.05, "Đang gửi yêu cầu tới Zalo điện thoại…")
+        };
+        on_progress(frac, PhoneSyncStage::WaitingConfirmation, label.to_string());
+
+        let ack_result = request_phone_sync_with_temp_key(s, pub_key, &temp_key)
+            .await
+            .and_then(|ack| {
+                alolite_common::logger::log_tag(
+                    "sync",
+                    alolite_common::logger::LogLevel::Debug,
+                    &format!(
+                        "pull_mobile_msg response: temp_key_present={}, error_code={:?}",
+                        !temp_key.is_empty(),
+                        ack.error_code
+                    ),
+                );
+                validate_phone_sync_ack(&ack)
+            });
+        if let Err(e) = ack_result {
+            alolite_common::logger::log_tag(
+                "sync",
+                alolite_common::logger::LogLevel::Warn,
+                &format!("pull_mobile_msg failed: {e}"),
+            );
+            on_progress(
+                1.0,
+                PhoneSyncStage::Failed,
+                "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
+            );
+            return Err(e);
+        }
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        while std::time::Instant::now() < deadline {
+            if sync_state.phone_cancel.load(Ordering::Relaxed) {
+                cancel_phone_sync_best_effort(s, pub_key).await;
+                return Ok(true);
+            }
+            if let Some(st) = sync_state.last_mobile_sync_status() {
+                let stage = sync_state
+                    .last_mobile_sync_stage()
+                    .unwrap_or(PhoneSyncStage::WaitingConfirmation);
+                if matches!(
+                    stage,
+                    PhoneSyncStage::Confirmed
+                        | PhoneSyncStage::Compressing
+                        | PhoneSyncStage::Uploading
+                        | PhoneSyncStage::Downloading
+                        | PhoneSyncStage::Decrypting
+                        | PhoneSyncStage::Completed
+                ) {
+                    confirmed = true;
+                    on_progress(0.25, stage, st);
+                    break 'prompt_attempt;
+                } else if stage == PhoneSyncStage::Rejected {
+                    on_progress(1.0, PhoneSyncStage::Rejected, st);
+                    return Ok(true);
+                } else if should_retry_with_empty_temp_key(&st, &temp_key, retried_empty_temp_key) {
+                    alolite_common::logger::log_tag(
+                        "sync",
+                        alolite_common::logger::LogLevel::Warn,
+                        "stale temp_key rejected by phone, retrying pull_mobile_msg with empty temp_key",
+                    );
+                    retried_empty_temp_key = true;
+                    temp_key.clear();
+                    sync_state.set_latest_mobile_temp_key("");
+                    sync_state.set_last_mobile_sync_status(None);
+                    sync_state.set_last_mobile_sync_stage(None);
+                    continue 'prompt_attempt;
+                } else if stage == PhoneSyncStage::Failed {
+                    on_progress(1.0, PhoneSyncStage::Failed, st.clone());
+                    return Err(anyhow::anyhow!("{st}"));
+                } else {
+                    on_progress(0.12, stage, st);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        break 'prompt_attempt;
+    }
+
+    if !confirmed {
+        cancel_phone_sync_best_effort(s, pub_key).await;
+        return Err(TypedCoreError::with_reason(
+            CoreErrorCode::Network,
+            CoreErrorReason::PhoneSyncConfirmationTimeout,
+            "timed out waiting for phone sync confirmation (90s)",
+        )
+        .into());
+    }
+
+    let finish_deadline = std::time::Instant::now() + Duration::from_secs(180);
+    while std::time::Instant::now() < finish_deadline {
+        if sync_state.phone_cancel.load(Ordering::Relaxed) {
+            cancel_phone_sync_best_effort(s, pub_key).await;
+            return Ok(true);
+        }
+        if let Some(st) = sync_state.last_mobile_sync_status() {
+            let stage = sync_state
+                .last_mobile_sync_stage()
+                .unwrap_or(PhoneSyncStage::Downloading);
+            if matches!(stage, PhoneSyncStage::Completed | PhoneSyncStage::Failed) {
+                on_progress(0.45, stage, st);
+                break;
+            }
+            on_progress(0.35, stage, st);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Ok(false)
+}
+
+async fn fetch_phone_polling_queue<F>(
     s: &Session,
     sync_state: &SyncState,
     poll_state: &tokio::sync::Mutex<PollState>,
     threads: &mut Vec<Thread>,
-    send_phone_prompt: bool,
-    mut on_progress: F,
-) -> Result<PhoneFetchOutcome>
+    pub_key: &str,
+    (queue_base, queue_span): (f32, f32),
+    on_progress: &mut F,
+) -> bool
 where
     F: FnMut(f32, PhoneSyncStage, String),
 {
-    require_login(s)?;
-    let pub_key = sync_state.generate_sync_public_key();
-    let before_total: usize = threads.iter().map(|t| t.messages.len()).sum();
-
-    if send_phone_prompt {
-        let mut temp_key = sync_state.latest_mobile_temp_key();
-        let mut retried_empty_temp_key = false;
-        let mut confirmed = false;
-
-        'prompt_attempt: loop {
-            sync_state.set_last_mobile_sync_status(None);
-            sync_state.set_last_mobile_sync_stage(None);
-            if retried_empty_temp_key {
-                on_progress(
-                    0.08,
-                    PhoneSyncStage::WaitingConfirmation,
-                    "Đang gửi lại yêu cầu xác nhận…".to_string(),
-                );
-            } else {
-                on_progress(
-                    0.05,
-                    PhoneSyncStage::WaitingConfirmation,
-                    "Đang gửi yêu cầu tới Zalo điện thoại…".to_string(),
-                );
-            }
-            match request_phone_sync_with_temp_key(s, &pub_key, &temp_key).await {
-                Ok(ack) => {
-                    alolite_common::logger::log_tag(
-                        "sync",
-                        alolite_common::logger::LogLevel::Debug,
-                        &format!(
-                            "pull_mobile_msg response: temp_key_present={}, error_code={:?}",
-                            !temp_key.is_empty(),
-                            ack.error_code
-                        ),
-                    );
-                    if let Err(e) = validate_phone_sync_ack(&ack) {
-                        alolite_common::logger::log_tag(
-                            "sync",
-                            alolite_common::logger::LogLevel::Warn,
-                            &format!("pull_mobile_msg failed: {e}"),
-                        );
-                        on_progress(
-                            1.0,
-                            PhoneSyncStage::Failed,
-                            "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
-                        );
-                        return Err(e);
-                    }
-                }
-                Err(e) => {
-                    alolite_common::logger::log_tag(
-                        "sync",
-                        alolite_common::logger::LogLevel::Warn,
-                        &format!("pull_mobile_msg failed: {e}"),
-                    );
-                    on_progress(
-                        1.0,
-                        PhoneSyncStage::Failed,
-                        "Không thể gửi yêu cầu đồng bộ tới điện thoại. Vui lòng thử lại hoặc kiểm tra phiên đăng nhập.".to_string(),
-                    );
-                    return Err(e);
-                }
-            }
-            let deadline = std::time::Instant::now() + Duration::from_secs(90);
-            while std::time::Instant::now() < deadline {
-                if sync_state.phone_cancel.load(Ordering::Relaxed) {
-                    #[allow(
-                        clippy::let_underscore_must_use,
-                        reason = "best-effort phone sync cancellation signal"
-                    )]
-                    let _ = cancel_phone_sync(s, &pub_key).await;
-                    return Ok(PhoneFetchOutcome {
-                        before_total,
-                        cancelled: true,
-                    });
-                }
-                if let Some(st) = sync_state.last_mobile_sync_status() {
-                    let stage = sync_state
-                        .last_mobile_sync_stage()
-                        .unwrap_or(PhoneSyncStage::WaitingConfirmation);
-                    if matches!(
-                        stage,
-                        PhoneSyncStage::Confirmed
-                            | PhoneSyncStage::Compressing
-                            | PhoneSyncStage::Uploading
-                            | PhoneSyncStage::Downloading
-                            | PhoneSyncStage::Decrypting
-                            | PhoneSyncStage::Completed
-                    ) {
-                        confirmed = true;
-                        on_progress(0.25, stage, st);
-                        break 'prompt_attempt;
-                    } else if stage == PhoneSyncStage::Rejected {
-                        on_progress(1.0, PhoneSyncStage::Rejected, st);
-                        return Ok(PhoneFetchOutcome {
-                            before_total,
-                            cancelled: true,
-                        });
-                    } else if should_retry_with_empty_temp_key(
-                        &st,
-                        &temp_key,
-                        retried_empty_temp_key,
-                    ) {
-                        alolite_common::logger::log_tag(
-                            "sync",
-                            alolite_common::logger::LogLevel::Warn,
-                            "stale temp_key rejected by phone, retrying pull_mobile_msg with empty temp_key",
-                        );
-                        retried_empty_temp_key = true;
-                        temp_key.clear();
-                        sync_state.set_latest_mobile_temp_key("");
-                        sync_state.set_last_mobile_sync_status(None);
-                        sync_state.set_last_mobile_sync_stage(None);
-                        continue 'prompt_attempt;
-                    } else if stage == PhoneSyncStage::Failed {
-                        on_progress(1.0, PhoneSyncStage::Failed, st.clone());
-                        return Err(anyhow::anyhow!("{st}"));
-                    } else {
-                        on_progress(0.12, stage, st);
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-            break 'prompt_attempt;
-        }
-
-        if confirmed {
-            let finish_deadline = std::time::Instant::now() + Duration::from_secs(180);
-            while std::time::Instant::now() < finish_deadline {
-                if sync_state.phone_cancel.load(Ordering::Relaxed) {
-                    #[allow(
-                        clippy::let_underscore_must_use,
-                        reason = "best-effort phone sync cancellation signal"
-                    )]
-                    let _ = cancel_phone_sync(s, &pub_key).await;
-                    return Ok(PhoneFetchOutcome {
-                        before_total,
-                        cancelled: true,
-                    });
-                }
-                if let Some(st) = sync_state.last_mobile_sync_status() {
-                    let stage = sync_state
-                        .last_mobile_sync_stage()
-                        .unwrap_or(PhoneSyncStage::Downloading);
-                    if matches!(stage, PhoneSyncStage::Completed | PhoneSyncStage::Failed) {
-                        on_progress(0.45, stage, st);
-                        break;
-                    } else {
-                        on_progress(0.35, stage, st);
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-        } else {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort phone sync cancellation signal"
-            )]
-            let _ = cancel_phone_sync(s, &pub_key).await;
-            return Err(TypedCoreError::with_reason(
-                CoreErrorCode::Network,
-                CoreErrorReason::PhoneSyncConfirmationTimeout,
-                "timed out waiting for phone sync confirmation (90s)",
-            )
-            .into());
-        }
-    }
-
-    let (queue_base, queue_span, threads_base, threads_span, cloud_base, cloud_span) =
-        if send_phone_prompt {
-            (0.48_f32, 0.10_f32, 0.60_f32, 0.15_f32, 0.75_f32, 0.20_f32)
-        } else {
-            (0.10_f32, 0.20_f32, 0.35_f32, 0.25_f32, 0.60_f32, 0.35_f32)
-        };
-
     on_progress(
         queue_base,
         PhoneSyncStage::FetchingQueue,
@@ -243,15 +207,8 @@ where
     );
     for batch_idx in 0..5 {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort phone sync cancellation signal"
-            )]
-            let _ = cancel_phone_sync(s, &pub_key).await;
-            return Ok(PhoneFetchOutcome {
-                before_total,
-                cancelled: true,
-            });
+            cancel_phone_sync_best_effort(s, pub_key).await;
+            return true;
         }
         let lp_res = {
             let mut ps = poll_state.lock().await;
@@ -271,7 +228,20 @@ where
             break;
         }
     }
+    false
+}
 
+async fn sync_phone_thread_previews<F>(
+    s: &Session,
+    sync_state: &SyncState,
+    threads: &mut Vec<Thread>,
+    pub_key: &str,
+    threads_base: f32,
+    threads_span: f32,
+    on_progress: &mut F,
+) where
+    F: FnMut(f32, PhoneSyncStage, String),
+{
     on_progress(
         threads_base,
         PhoneSyncStage::SyncingThreads,
@@ -295,11 +265,7 @@ where
     let total_chunks = chunks.len().max(1);
     for (idx, chunk) in chunks.into_iter().enumerate() {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort phone sync cancellation signal"
-            )]
-            let _ = cancel_phone_sync(s, &pub_key).await;
+            cancel_phone_sync_best_effort(s, pub_key).await;
             break;
         }
         if let Ok(preview_batch) = get_last_msgs(s, chunk).await {
@@ -313,7 +279,19 @@ where
         );
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
+}
 
+async fn sync_phone_cloud_threads<F>(
+    s: &Session,
+    sync_state: &SyncState,
+    threads: &mut [Thread],
+    pub_key: &str,
+    cloud_base: f32,
+    cloud_span: f32,
+    on_progress: &mut F,
+) where
+    F: FnMut(f32, PhoneSyncStage, String),
+{
     let send2me_id = s
         .login
         .as_ref()
@@ -333,11 +311,7 @@ where
     let total_cm = cm_targets.len().max(1);
     for (pos, tidx) in cm_targets.into_iter().enumerate() {
         if sync_state.phone_cancel.load(Ordering::Relaxed) {
-            #[allow(
-                clippy::let_underscore_must_use,
-                reason = "best-effort phone sync cancellation signal"
-            )]
-            let _ = cancel_phone_sync(s, &pub_key).await;
+            cancel_phone_sync_best_effort(s, pub_key).await;
             break;
         }
         let (tid, tname) = {
@@ -360,6 +334,76 @@ where
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
+}
+
+pub async fn fetch_phone_messages<F>(
+    s: &Session,
+    sync_state: &SyncState,
+    poll_state: &tokio::sync::Mutex<PollState>,
+    threads: &mut Vec<Thread>,
+    send_phone_prompt: bool,
+    mut on_progress: F,
+) -> Result<PhoneFetchOutcome>
+where
+    F: FnMut(f32, PhoneSyncStage, String),
+{
+    require_login(s)?;
+    let pub_key = sync_state.generate_sync_public_key();
+    let before_total: usize = threads.iter().map(|t| t.messages.len()).sum();
+
+    if send_phone_prompt
+        && await_phone_prompt_and_upload(s, sync_state, &pub_key, &mut on_progress).await?
+    {
+        return Ok(PhoneFetchOutcome {
+            before_total,
+            cancelled: true,
+        });
+    }
+
+    let (queue_base, queue_span, threads_base, threads_span, cloud_base, cloud_span) =
+        if send_phone_prompt {
+            (0.48_f32, 0.10_f32, 0.60_f32, 0.15_f32, 0.75_f32, 0.20_f32)
+        } else {
+            (0.10_f32, 0.20_f32, 0.35_f32, 0.25_f32, 0.60_f32, 0.35_f32)
+        };
+
+    if fetch_phone_polling_queue(
+        s,
+        sync_state,
+        poll_state,
+        threads,
+        &pub_key,
+        (queue_base, queue_span),
+        &mut on_progress,
+    )
+    .await
+    {
+        return Ok(PhoneFetchOutcome {
+            before_total,
+            cancelled: true,
+        });
+    }
+
+    sync_phone_thread_previews(
+        s,
+        sync_state,
+        threads,
+        &pub_key,
+        threads_base,
+        threads_span,
+        &mut on_progress,
+    )
+    .await;
+    sync_phone_cloud_threads(
+        s,
+        sync_state,
+        threads,
+        &pub_key,
+        cloud_base,
+        cloud_span,
+        &mut on_progress,
+    )
+    .await;
 
     on_progress(
         0.96,

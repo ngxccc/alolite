@@ -460,6 +460,159 @@ fn contains_ascii_case_insensitive(haystack: &str, needle_lower: &[u8]) -> bool 
         .any(|w| w.eq_ignore_ascii_case(needle_lower))
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mutates parsed link and content fields in-place for photo/file messages"
+)]
+fn apply_photo_or_file_presentation(
+    msg_type: &str,
+    sticker_meta: Option<(u64, u64, u32)>,
+    link_url: Option<&str>,
+    link_desc: Option<&str>,
+    link_title: &mut Option<String>,
+    link_thumb: &mut Option<String>,
+    link_src: &mut Option<String>,
+    content: &mut String,
+) {
+    let is_photo_msg = matches!(msg_type, "chat.photo" | "photo" | "2")
+        || link_src.as_deref() == Some("Hình ảnh Zalo")
+        || link_url.is_some_and(is_zalo_photo_cdn_url)
+        || link_thumb.as_deref().is_some_and(is_zalo_photo_cdn_url);
+    let is_file_msg = matches!(msg_type, "chat.file" | "file" | "19" | "share.file")
+        || link_src.as_deref() == Some("Tập tin Zalo")
+        || link_url.is_some_and(|u| contains_ascii_case_insensitive(u, b"/renewmedia"));
+
+    if is_photo_msg && !is_file_msg && sticker_meta.is_none() {
+        *link_src = Some("Hình ảnh Zalo".to_string());
+        if link_thumb.is_none() {
+            *link_thumb = link_url.map(ToString::to_string);
+        }
+        let is_raw_uri = |value: &str| {
+            let trimmed = value.trim();
+            alolite_common::is_http_url(trimmed)
+                || trimmed.starts_with("content://")
+                || trimmed.starts_with("file://")
+                || trimmed.starts_with("ph://")
+                || trimmed.starts_with("assets-library://")
+        };
+        let trimmed_c = content.trim();
+        if trimmed_c.is_empty() || is_raw_uri(trimmed_c) {
+            if let Some(cap) = link_desc
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && !is_raw_uri(d))
+            {
+                *content = format!("[Hình ảnh] {cap}");
+            } else {
+                *content = "[Hình ảnh]".to_string();
+            }
+        }
+    } else if is_file_msg && sticker_meta.is_none() {
+        *link_src = Some("Tập tin Zalo".to_string());
+        if link_url.is_some() || link_title.is_some() {
+            let resolved_name = resolve_attachment_file_name(
+                link_title.as_deref(),
+                content,
+                link_url.unwrap_or_default(),
+            );
+            if link_title.is_none()
+                || link_title
+                    .as_deref()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("renewmedia"))
+            {
+                *link_title = Some(resolved_name.clone());
+            }
+            let final_title = link_title.as_deref().unwrap_or(&resolved_name);
+            if !content.trim().starts_with("[Tập tin]") {
+                *content = format!("[Tập tin] {final_title}");
+            }
+        }
+    }
+}
+
+fn resolve_sticker_and_undo_content(
+    is_undo_type: bool,
+    sticker_meta: &mut Option<(u64, u64, u32)>,
+    link_desc: Option<&str>,
+    link_title: Option<&str>,
+    link_url: Option<&str>,
+    content: &mut String,
+) {
+    let is_sticker_placeholder = {
+        let trimmed = content.trim();
+        trimmed
+            .strip_prefix("[^")
+            .and_then(|s| s.strip_suffix("^]"))
+            .and_then(|inner| inner.split_once(','))
+            .is_some_and(|(a, b)| {
+                !a.is_empty()
+                    && !b.is_empty()
+                    && a.bytes().all(|c| c.is_ascii_digit())
+                    && b.bytes().all(|c| c.is_ascii_digit())
+            })
+    };
+    if is_undo_type {
+        *content = "[Tin nhắn đã thu hồi]".to_string();
+        *sticker_meta = None;
+    } else if (sticker_meta.is_some()
+        && (content.is_empty() || content.starts_with('{') || is_sticker_placeholder))
+        || is_sticker_placeholder
+    {
+        *content = "[Nhãn dán]".to_string();
+    }
+    if sticker_meta.is_none() {
+        let parse_ami = |s: &str| -> Option<(u64, u64, u32)> {
+            let pos = s.find("ami_fat_cat_")?;
+            let num_str = s.get(pos + 12..pos + 14)?;
+            let idx = num_str.parse::<u64>().ok()?;
+            (1..=15).contains(&idx).then_some((999000 + idx, 99901, 7))
+        };
+        if let Some(m) = parse_ami(content)
+            .or_else(|| link_desc.and_then(parse_ami))
+            .or_else(|| link_title.and_then(parse_ami))
+            .or_else(|| link_url.and_then(parse_ami))
+        {
+            *sticker_meta = Some(m);
+            *content = "[Nhãn dán]".to_string();
+        }
+    }
+}
+
+fn fallback_empty_content(msg_type: &str, it: &Value) -> String {
+    match msg_type {
+        "chat.sticker" | "sticker" | "5" => "[Nhãn dán]".to_string(),
+        "chat.photo" | "photo" | "2" => "[Hình ảnh]".to_string(),
+        "chat.gif" | "gif" | "23" => "[GIF]".to_string(),
+        "chat.voice" | "voice" | "3" => "[Tin nhắn thoại]".to_string(),
+        "chat.video" | "video" | "4" => "[Video]".to_string(),
+        "chat.file" | "file" | "19" => "[Tập tin]".to_string(),
+        "chat.location" | "chat.location.new" | "location" | "24" => "[Vị trí]".to_string(),
+        "chat.ecard" => "[Thiệp]".to_string(),
+        "msginfo.actionlist" => "[Thông báo]".to_string(),
+        "chat.list.action" => "[Tin nhắn OA]".to_string(),
+        "chat.contact" | "contact" => "[Danh thiếp]".to_string(),
+        "chat.undo" | "undo" | "31" => "[Tin nhắn đã thu hồi]".to_string(),
+        "chat.recommended" | "share.file" => "[Chia sẻ]".to_string(),
+        t if crate::messaging::polls::is_poll_msg_type(t) => "[Bình chọn]".to_string(),
+        _ => match it.get("content").or_else(|| it.get("message")) {
+            Some(o) => {
+                let sticker = StickerContentWireData::from_value(o);
+                let card = ContentTextWireData::from_value(o);
+                if sticker.sticker_id.is_some() || sticker.cat_id.is_some() || sticker.id.is_some()
+                {
+                    "[Nhãn dán]".to_string()
+                } else if card.href.is_some() || card.thumb_url.is_some() {
+                    "[Hình ảnh]".to_string()
+                } else if o.is_object() {
+                    "[Tin nhắn]".to_string()
+                } else {
+                    String::new()
+                }
+            }
+            None => String::new(),
+        },
+    }
+}
+
 pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let msg_type = normalize_msg_type(it);
     if matches!(msg_type.as_str(), "chat.delete" | "delete" | "30") {
@@ -494,187 +647,39 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         }
     }
 
-    let is_photo_msg = matches!(msg_type.as_str(), "chat.photo" | "photo" | "2")
-        || link_src.as_deref() == Some("Hình ảnh Zalo")
-        || link_url.as_deref().is_some_and(is_zalo_photo_cdn_url)
-        || link_thumb.as_deref().is_some_and(is_zalo_photo_cdn_url);
-    let is_file_msg = matches!(
-        msg_type.as_str(),
-        "chat.file" | "file" | "19" | "share.file"
-    ) || link_src.as_deref() == Some("Tập tin Zalo")
-        || link_url
-            .as_deref()
-            .is_some_and(|u| contains_ascii_case_insensitive(u, b"/renewmedia"));
-
-    if is_photo_msg && !is_file_msg && sticker_meta.is_none() {
-        link_src = Some("Hình ảnh Zalo".to_string());
-        if link_thumb.is_none() {
-            link_thumb = link_url.clone();
-        }
-        let is_raw_uri = |value: &str| {
-            let trimmed = value.trim();
-            alolite_common::is_http_url(trimmed)
-                || trimmed.starts_with("content://")
-                || trimmed.starts_with("file://")
-                || trimmed.starts_with("ph://")
-                || trimmed.starts_with("assets-library://")
-        };
-        let trimmed_c = content.trim();
-        if trimmed_c.is_empty() || is_raw_uri(trimmed_c) {
-            if let Some(cap) = link_desc
-                .as_deref()
-                .map(str::trim)
-                .filter(|d| !d.is_empty() && !is_raw_uri(d))
-            {
-                content = format!("[Hình ảnh] {cap}");
-            } else {
-                content = "[Hình ảnh]".to_string();
-            }
-        }
-    } else if is_file_msg && sticker_meta.is_none() {
-        link_src = Some("Tập tin Zalo".to_string());
-        if link_url.is_some() || link_title.is_some() {
-            let resolved_name = resolve_attachment_file_name(
-                link_title.as_deref(),
-                &content,
-                link_url.as_deref().unwrap_or_default(),
-            );
-            if link_title.is_none()
-                || link_title
-                    .as_deref()
-                    .is_some_and(|t| t.eq_ignore_ascii_case("renewmedia"))
-            {
-                link_title = Some(resolved_name.clone());
-            }
-            let final_title = link_title.as_deref().unwrap_or(&resolved_name);
-            let trimmed_c = content.trim();
-            if !trimmed_c.starts_with("[Tập tin]") {
-                content = format!("[Tập tin] {final_title}");
-            }
-        }
-    }
+    apply_photo_or_file_presentation(
+        &msg_type,
+        sticker_meta,
+        link_url.as_deref(),
+        link_desc.as_deref(),
+        &mut link_title,
+        &mut link_thumb,
+        &mut link_src,
+        &mut content,
+    );
     let is_undo_type = matches!(msg_type.as_str(), "chat.undo" | "undo" | "31");
-    let is_sticker_placeholder = {
-        let trimmed = content.trim();
-        trimmed
-            .strip_prefix("[^")
-            .and_then(|s| s.strip_suffix("^]"))
-            .and_then(|inner| inner.split_once(','))
-            .is_some_and(|(a, b)| {
-                !a.is_empty()
-                    && !b.is_empty()
-                    && a.bytes().all(|c| c.is_ascii_digit())
-                    && b.bytes().all(|c| c.is_ascii_digit())
-            })
-    };
-    if is_undo_type {
-        content = "[Tin nhắn đã thu hồi]".to_string();
-        sticker_meta = None;
-    } else if (sticker_meta.is_some()
-        && (content.is_empty() || content.starts_with('{') || is_sticker_placeholder))
-        || is_sticker_placeholder
-    {
-        content = "[Nhãn dán]".to_string();
-    }
-    if sticker_meta.is_none() {
-        let parse_ami = |s: &str| -> Option<(u64, u64, u32)> {
-            let pos = s.find("ami_fat_cat_")?;
-            let num_str = s.get(pos + 12..pos + 14)?;
-            let idx = num_str.parse::<u64>().ok()?;
-            (1..=15).contains(&idx).then_some((999000 + idx, 99901, 7))
-        };
-        if let Some(m) = parse_ami(&content)
-            .or_else(|| link_desc.as_deref().and_then(parse_ami))
-            .or_else(|| link_title.as_deref().and_then(parse_ami))
-            .or_else(|| link_url.as_deref().and_then(parse_ami))
-        {
-            sticker_meta = Some(m);
-            content = "[Nhãn dán]".to_string();
-        }
-    }
+    resolve_sticker_and_undo_content(
+        is_undo_type,
+        &mut sticker_meta,
+        link_desc.as_deref(),
+        link_title.as_deref(),
+        link_url.as_deref(),
+        &mut content,
+    );
 
     if content.is_empty() {
-        content = match msg_type.as_str() {
-            "chat.sticker" | "sticker" | "5" => "[Nhãn dán]".to_string(),
-            "chat.photo" | "photo" | "2" => "[Hình ảnh]".to_string(),
-            "chat.gif" | "gif" | "23" => "[GIF]".to_string(),
-            "chat.voice" | "voice" | "3" => "[Tin nhắn thoại]".to_string(),
-            "chat.video" | "video" | "4" => "[Video]".to_string(),
-            "chat.file" | "file" | "19" => "[Tập tin]".to_string(),
-            "chat.location" | "chat.location.new" | "location" | "24" => "[Vị trí]".to_string(),
-            "chat.ecard" => "[Thiệp]".to_string(),
-            "msginfo.actionlist" => "[Thông báo]".to_string(),
-            "chat.list.action" => "[Tin nhắn OA]".to_string(),
-            "chat.contact" | "contact" => "[Danh thiếp]".to_string(),
-            "chat.undo" | "undo" | "31" => "[Tin nhắn đã thu hồi]".to_string(),
-            "chat.recommended" | "share.file" => "[Chia sẻ]".to_string(),
-            t if crate::messaging::polls::is_poll_msg_type(t) => "[Bình chọn]".to_string(),
-            _ => match it.get("content").or_else(|| it.get("message")) {
-                Some(o) => {
-                    let sticker = StickerContentWireData::from_value(o);
-                    let card = ContentTextWireData::from_value(o);
-                    if sticker.sticker_id.is_some()
-                        || sticker.cat_id.is_some()
-                        || sticker.id.is_some()
-                    {
-                        "[Nhãn dán]".to_string()
-                    } else if card.href.is_some() || card.thumb_url.is_some() {
-                        "[Hình ảnh]".to_string()
-                    } else if o.is_object() {
-                        "[Tin nhắn]".to_string()
-                    } else {
-                        String::new()
-                    }
-                }
-                None => String::new(),
-            },
-        };
+        content = fallback_empty_content(&msg_type, it);
     }
 
-    let undo_target = if is_undo_type {
-        UndoContentWireData::extract_from_envelope(it, raw_content_val)
-    } else {
-        UndoTargetRef::default()
-    };
-
-    let msg_id = if is_undo_type && !undo_target.is_empty() {
-        undo_target
-            .server_id
-            .clone()
-            .or_else(|| undo_target.client_id.clone())
-            .unwrap_or_else(|| wire.message_id())
-    } else {
-        wire.message_id()
-    };
-    let client_message_id = if is_undo_type {
-        undo_target
-            .client_id
-            .clone()
-            .unwrap_or_else(|| wire.client_message_id())
-    } else {
-        wire.client_message_id()
-    };
+    let (msg_id, client_message_id, wire_ref) =
+        resolve_message_ids(it, &wire, raw_content_val, is_undo_type);
 
     if content.is_empty() && msg_id.is_empty() {
         return None;
     }
 
-    let uid_from = wire.uid_from();
-    let is_outgoing = uid_from == "0" || uid_from.is_empty() || wire.is_outgoing_flag();
-    let (display_sender, sender_id) = match wire.display_sender() {
-        Some(name) => {
-            let sid = (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then_some(uid_from);
-            (name, sid)
-        }
-        None => {
-            let sid =
-                (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then(|| uid_from.clone());
-            (uid_from, sid)
-        }
-    };
-
+    let (is_outgoing, display_sender, sender_id) = resolve_sender_info(&wire);
     let ts = wire.timestamp();
-
     let time = if ts > 0 {
         message_time(ts)
     } else {
@@ -730,14 +735,7 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         rich_card,
         id: msg_id,
         client_message_id,
-        wire_ref: {
-            let mut wr = WireMessageRef::from_raw(it);
-            if is_undo_type && !undo_target.is_empty() {
-                wr.server_id = undo_target.server_id.clone().map(Value::String);
-                wr.client_id = undo_target.client_id.clone().map(Value::String);
-            }
-            wr
-        },
+        wire_ref,
         sender: display_sender,
         sender_id,
         text: content,
@@ -759,6 +757,59 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         is_recalled: is_undo_type,
         ..Default::default()
     })
+}
+
+fn resolve_message_ids(
+    it: &Value,
+    wire: &ChatMessageWireData,
+    raw_content_val: Option<&Value>,
+    is_undo_type: bool,
+) -> (String, String, WireMessageRef) {
+    let undo_target = if is_undo_type {
+        UndoContentWireData::extract_from_envelope(it, raw_content_val)
+    } else {
+        UndoTargetRef::default()
+    };
+    let msg_id = if is_undo_type && !undo_target.is_empty() {
+        undo_target
+            .server_id
+            .clone()
+            .or_else(|| undo_target.client_id.clone())
+            .unwrap_or_else(|| wire.message_id())
+    } else {
+        wire.message_id()
+    };
+    let client_message_id = if is_undo_type {
+        undo_target
+            .client_id
+            .clone()
+            .unwrap_or_else(|| wire.client_message_id())
+    } else {
+        wire.client_message_id()
+    };
+    let mut wire_ref = WireMessageRef::from_raw(it);
+    if is_undo_type && !undo_target.is_empty() {
+        wire_ref.server_id = undo_target.server_id.map(Value::String);
+        wire_ref.client_id = undo_target.client_id.map(Value::String);
+    }
+    (msg_id, client_message_id, wire_ref)
+}
+
+fn resolve_sender_info(wire: &ChatMessageWireData) -> (bool, String, Option<String>) {
+    let uid_from = wire.uid_from();
+    let is_outgoing = uid_from == "0" || uid_from.is_empty() || wire.is_outgoing_flag();
+    let (display_sender, sender_id) = match wire.display_sender() {
+        Some(name) => {
+            let sid = (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then_some(uid_from);
+            (name, sid)
+        }
+        None => {
+            let sid =
+                (!is_outgoing && !uid_from.is_empty() && uid_from != "0").then(|| uid_from.clone());
+            (uid_from, sid)
+        }
+    };
+    (is_outgoing, display_sender, sender_id)
 }
 
 fn is_group_prefixed_id(s: &str) -> bool {

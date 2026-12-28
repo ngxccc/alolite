@@ -262,6 +262,169 @@ mod win_impl {
         reader_thread: Option<JoinHandle<()>>,
     }
 
+    fn init_mf_source_reader(
+        target_id: &str,
+        width: u32,
+        height: u32,
+        fps: u32,
+    ) -> Result<(ComMfGuard, IMFSourceReader, GUID, u32, u32, usize)> {
+        let guard = ComMfGuard::init()?;
+        let devices = enumerate_activates()?;
+        let activate = devices
+            .into_iter()
+            .find(|(info, _)| info.id == target_id)
+            .map(|(_, act)| act)
+            .context("requested Media Foundation camera not found")?;
+
+        // SAFETY: activates `IMFMediaSource` from valid `IMFActivate`.
+        let source: IMFMediaSource =
+            unsafe { activate.ActivateObject() }.context("ActivateObject failed")?;
+
+        let mut reader_attrs: Option<IMFAttributes> = None;
+        // SAFETY: creates attributes enabling MF video processing (color conversion).
+        unsafe { MFCreateAttributes(&mut reader_attrs, 1) }
+            .context("MFCreateAttributes for source reader failed")?;
+        if let Some(ref attrs) = reader_attrs {
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "video processing attribute is best-effort"
+            )]
+            // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
+            let _ = unsafe { attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1) };
+        }
+
+        // SAFETY: creates `IMFSourceReader` for the activated camera source.
+        let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source, reader_attrs.as_ref()) }
+            .context("MFCreateSourceReaderFromMediaSource failed")?;
+
+        let subtype = configure_reader_media_type(&reader, width, height, fps)?;
+        let stream_idx = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        // SAFETY: queries negotiated frame dimensions.
+        let current_mt = unsafe { reader.GetCurrentMediaType(stream_idx) }.ok();
+        let (actual_w, actual_h) = current_mt
+            .as_ref()
+            // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
+            .and_then(|mt| unsafe { mt.GetUINT64(&MF_MT_FRAME_SIZE) }.ok())
+            .map(unpack_mf_u64)
+            .unwrap_or((width, height));
+        let actual_stride = current_mt
+            .as_ref()
+            // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
+            .and_then(|mt| unsafe { mt.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.ok())
+            .map(|v| (v as i32).unsigned_abs() as usize)
+            .unwrap_or(actual_w as usize)
+            .max(actual_w as usize);
+
+        Ok((guard, reader, subtype, actual_w, actual_h, actual_stride))
+    }
+
+    fn decode_mf_sample_bytes(
+        subtype: GUID,
+        bytes: &[u8],
+        actual_w: u32,
+        actual_h: u32,
+        actual_stride: usize,
+        ts: u64,
+    ) -> Option<VideoFrame> {
+        if subtype == MFVideoFormat_NV12 {
+            unpack_nv12_strided(bytes, actual_w, actual_h, actual_stride).map(|data| VideoFrame {
+                width: actual_w,
+                height: actual_h,
+                format: VideoPixelFormat::Nv12,
+                data,
+                timestamp_ms: ts,
+            })
+        } else if subtype == MFVideoFormat_I420 {
+            let expected = I420Frame::expected_len(actual_w, actual_h);
+            (bytes.len() >= expected).then(|| VideoFrame {
+                width: actual_w,
+                height: actual_h,
+                format: VideoPixelFormat::I420,
+                data: bytes[..expected].to_vec(),
+                timestamp_ms: ts,
+            })
+        } else if subtype == MFVideoFormat_YUY2 {
+            yuy2_to_i420(bytes, actual_w, actual_h, ts).map(VideoFrame::from_i420)
+        } else {
+            None
+        }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "dedicated Media Foundation capture loop state"
+    )]
+    fn run_mf_capture_loop(
+        reader: &IMFSourceReader,
+        subtype: GUID,
+        actual_w: u32,
+        actual_h: u32,
+        actual_stride: usize,
+        frame_step_ms: u64,
+        stop_clone: &AtomicBool,
+        tx: &mpsc::SyncSender<VideoFrame>,
+    ) {
+        let stream_idx = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+        let mut frame_index = 0u64;
+        while !stop_clone.load(Ordering::Acquire) {
+            let mut flags = 0u32;
+            let mut sample: Option<_> = None;
+            // SAFETY: reads the next video sample synchronously on this dedicated thread.
+            let read_res = unsafe {
+                reader.ReadSample(
+                    stream_idx,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    None,
+                    Some(&mut sample),
+                )
+            };
+            if read_res.is_err() || (flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 as u32)) != 0 {
+                break;
+            }
+            let Some(sample) = sample else {
+                continue;
+            };
+            // SAFETY: locks the contiguous media buffer and copies into an `I420Frame`.
+            let Ok(buffer) = (unsafe { sample.ConvertToContiguousBuffer() }) else {
+                continue;
+            };
+            let mut data_ptr: *mut u8 = std::ptr::null_mut();
+            let mut current_len = 0u32;
+            // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
+            if unsafe { buffer.Lock(&mut data_ptr, None, Some(&mut current_len)) }.is_err() {
+                continue;
+            }
+            let ts = frame_index.saturating_mul(frame_step_ms);
+            frame_index = frame_index.saturating_add(1);
+
+            let frame = if !data_ptr.is_null() && current_len > 0 {
+                // SAFETY: `buffer.Lock` guarantees `data_ptr` is valid for `current_len` bytes until `Unlock`.
+                let bytes = unsafe { std::slice::from_raw_parts(data_ptr, current_len as usize) };
+                decode_mf_sample_bytes(subtype, bytes, actual_w, actual_h, actual_stride, ts)
+            } else {
+                None
+            };
+
+            // SAFETY: balances `buffer.Lock` above.
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort IMFMediaBuffer unlock"
+            )]
+            // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
+            let _ = unsafe { buffer.Unlock() };
+
+            if let Some(frame) = frame {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort frame drop when capture channel is full"
+                )]
+                let _ = tx.try_send(frame);
+            }
+        }
+    }
+
     impl MfCameraBackend {
         pub fn open(device_id: &str, width: u32, height: u32, fps: u32) -> Result<Self> {
             if width == 0
@@ -285,64 +448,8 @@ mod win_impl {
                 .name("alolite-mf-cam".to_string())
                 .spawn(move || {
                     let _thread_guard = thread_guard;
-                    let init_res =
-                        (|| -> Result<(ComMfGuard, IMFSourceReader, GUID, u32, u32, usize)> {
-                            let guard = ComMfGuard::init()?;
-                            let devices = enumerate_activates()?;
-                            let activate = devices
-                                .into_iter()
-                                .find(|(info, _)| info.id == target_id)
-                                .map(|(_, act)| act)
-                                .context("requested Media Foundation camera not found")?;
-
-                            // SAFETY: activates `IMFMediaSource` from valid `IMFActivate`.
-                            let source: IMFMediaSource = unsafe { activate.ActivateObject() }
-                                .context("ActivateObject failed")?;
-
-                            let mut reader_attrs: Option<IMFAttributes> = None;
-                            // SAFETY: creates attributes enabling MF video processing (color conversion).
-                            unsafe { MFCreateAttributes(&mut reader_attrs, 1) }
-                                .context("MFCreateAttributes for source reader failed")?;
-                            if let Some(ref attrs) = reader_attrs {
-                                #[allow(
-                                    clippy::let_underscore_must_use,
-                                    reason = "video processing attribute is best-effort"
-                                )]
-                                // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
-                                let _ = unsafe {
-                                    attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)
-                                };
-                            }
-
-                            // SAFETY: creates `IMFSourceReader` for the activated camera source.
-                            let reader = unsafe {
-                                MFCreateSourceReaderFromMediaSource(&source, reader_attrs.as_ref())
-                            }
-                            .context("MFCreateSourceReaderFromMediaSource failed")?;
-
-                            let subtype = configure_reader_media_type(&reader, width, height, fps)?;
-                            let stream_idx = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-                            // SAFETY: queries negotiated frame dimensions.
-                            let current_mt = unsafe { reader.GetCurrentMediaType(stream_idx) }.ok();
-                            let (actual_w, actual_h) = current_mt
-                                .as_ref()
-                                // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
-                                .and_then(|mt| unsafe { mt.GetUINT64(&MF_MT_FRAME_SIZE) }.ok())
-                                .map(unpack_mf_u64)
-                                .unwrap_or((width, height));
-                            let actual_stride = current_mt
-                                .as_ref()
-                                // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
-                                .and_then(|mt| unsafe { mt.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.ok())
-                                .map(|v| (v as i32).unsigned_abs() as usize)
-                                .unwrap_or(actual_w as usize)
-                                .max(actual_w as usize);
-
-                            Ok((guard, reader, subtype, actual_w, actual_h, actual_stride))
-                        })();
-
                     let (_guard, reader, subtype, actual_w, actual_h, actual_stride) =
-                        match init_res {
+                        match init_mf_source_reader(&target_id, width, height, fps) {
                             Ok(state) => {
                                 let _ = init_tx.send(Ok(()));
                                 state
@@ -352,100 +459,16 @@ mod win_impl {
                                 return;
                             }
                         };
-
-                    let stream_idx = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-                    let mut frame_index = 0u64;
-                    while !stop_clone.load(Ordering::Acquire) {
-                        let mut flags = 0u32;
-                        let mut sample: Option<_> = None;
-                        // SAFETY: reads the next video sample synchronously on this dedicated thread.
-                        let read_res = unsafe {
-                            reader.ReadSample(
-                                stream_idx,
-                                0,
-                                None,
-                                Some(&mut flags),
-                                None,
-                                Some(&mut sample),
-                            )
-                        };
-                        if read_res.is_err()
-                            || (flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 as u32)) != 0
-                        {
-                            break;
-                        }
-                        let Some(sample) = sample else {
-                            continue;
-                        };
-                        // SAFETY: locks the contiguous media buffer and copies into an `I420Frame`.
-                        let Ok(buffer) = (unsafe { sample.ConvertToContiguousBuffer() }) else {
-                            continue;
-                        };
-                        let mut data_ptr: *mut u8 = std::ptr::null_mut();
-                        let mut current_len = 0u32;
-                        // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
-                        if unsafe { buffer.Lock(&mut data_ptr, None, Some(&mut current_len)) }
-                            .is_err()
-                        {
-                            continue;
-                        }
-                        let ts = frame_index.saturating_mul(frame_step_ms);
-                        frame_index = frame_index.saturating_add(1);
-
-                        let frame = if !data_ptr.is_null() && current_len > 0 {
-                            // SAFETY: `buffer.Lock` guarantees `data_ptr` is valid for `current_len` bytes until `Unlock`.
-                            let bytes = unsafe {
-                                std::slice::from_raw_parts(data_ptr, current_len as usize)
-                            };
-                            if subtype == MFVideoFormat_NV12 {
-                                unpack_nv12_strided(bytes, actual_w, actual_h, actual_stride).map(
-                                    |data| VideoFrame {
-                                        width: actual_w,
-                                        height: actual_h,
-                                        format: VideoPixelFormat::Nv12,
-                                        data,
-                                        timestamp_ms: ts,
-                                    },
-                                )
-                            } else if subtype == MFVideoFormat_I420 {
-                                let expected = I420Frame::expected_len(actual_w, actual_h);
-                                if bytes.len() >= expected {
-                                    Some(VideoFrame {
-                                        width: actual_w,
-                                        height: actual_h,
-                                        format: VideoPixelFormat::I420,
-                                        data: bytes[..expected].to_vec(),
-                                        timestamp_ms: ts,
-                                    })
-                                } else {
-                                    None
-                                }
-                            } else if subtype == MFVideoFormat_YUY2 {
-                                yuy2_to_i420(bytes, actual_w, actual_h, ts)
-                                    .map(VideoFrame::from_i420)
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        };
-
-                        // SAFETY: balances `buffer.Lock` above.
-                        #[allow(
-                            clippy::let_underscore_must_use,
-                            reason = "best-effort IMFMediaBuffer unlock"
-                        )]
-                        // SAFETY: Win32 Media Foundation COM call with initialized session and validated arguments.
-                        let _ = unsafe { buffer.Unlock() };
-
-                        if let Some(frame) = frame {
-                            #[allow(
-                                clippy::let_underscore_must_use,
-                                reason = "best-effort frame drop when capture channel is full"
-                            )]
-                            let _ = tx.try_send(frame);
-                        }
-                    }
+                    run_mf_capture_loop(
+                        &reader,
+                        subtype,
+                        actual_w,
+                        actual_h,
+                        actual_stride,
+                        frame_step_ms,
+                        &stop_clone,
+                        &tx,
+                    );
                 })
                 .context("failed to spawn Media Foundation camera thread")?;
 
