@@ -2,6 +2,7 @@
 set -euo pipefail
 
 BIN="${BIN:-target/release/alolite-desktop}"
+CUSTOM_BIN=false
 WARMUP_SECS=30
 
 usage() {
@@ -12,7 +13,7 @@ Measures idle CPU%/RSS and peak RSS for the AloLite desktop release binary
 and prints a Markdown summary table ready for PRs or documentation.
 
 Options:
-  --bin PATH        Path to the desktop binary (default: target/release/alolite-desktop)
+  --bin PATH        Path to a prebuilt desktop binary (skips cargo build)
   --warmup SECONDS  Seconds to wait before sampling idle CPU/RSS (default: 30)
   -h, --help        Show this help message and exit
 EOF
@@ -22,6 +23,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --bin)
       BIN="$2"
+      CUSTOM_BIN=true
       shift 2
       ;;
     --warmup)
@@ -40,8 +42,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ ! -x "$BIN" ]]; then
-  echo "Binary not found ($BIN); building release binary..." >&2
+if [[ "$CUSTOM_BIN" == false || ! -x "$BIN" ]]; then
+  echo "Building release binary..." >&2
   cargo build --release -p alolite-desktop
 fi
 
