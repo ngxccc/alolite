@@ -175,6 +175,8 @@ fn main() -> anyhow::Result<()> {
         .manage(ScreenshotState::default())
         .manage(OcrState::default())
         .setup(move |app| {
+            #[cfg(feature = "tracy")]
+            let _first_ui_span = tracing::info_span!("desktop.first_ui").entered();
             logger::log_tag(
                 "bench",
                 logger::LogLevel::Info,
