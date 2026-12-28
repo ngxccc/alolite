@@ -328,6 +328,16 @@ pub mod group {
         CommandSpec::new(11832, ApiDomain::Group, "/api/group/disperse");
     pub const CHANGE_OWNER: CommandSpec =
         CommandSpec::new(10063, ApiDomain::Group, "/api/group/change-owner");
+    pub const PENDING_LIST: CommandSpec =
+        CommandSpec::new(10064, ApiDomain::Group, "/api/group/pending-mems/list");
+    pub const PENDING_REVIEW: CommandSpec =
+        CommandSpec::new(10065, ApiDomain::Group, "/api/group/pending-mems/review");
+    pub const LINK_DETAIL: CommandSpec =
+        CommandSpec::new(11821, ApiDomain::Group, "/api/group/link/detail");
+    pub const LINK_NEW: CommandSpec =
+        CommandSpec::new(11822, ApiDomain::Group, "/api/group/link/new");
+    pub const LINK_DISABLE: CommandSpec =
+        CommandSpec::new(11823, ApiDomain::Group, "/api/group/link/disable");
     pub const FORWARD: CommandSpec = CommandSpec::new(11818, ApiDomain::File, "/api/group/forward");
     pub const SHARE_FILE: CommandSpec =
         CommandSpec::new(11190, ApiDomain::File, "/api/group/sharefile");

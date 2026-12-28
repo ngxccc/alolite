@@ -1,5 +1,13 @@
+mod admin;
 mod mutations;
 mod wire;
+
+pub use admin::{
+    build_group_link_params, build_pending_members_list_params,
+    build_review_pending_members_params, disable_group_invite_link, enable_group_invite_link,
+    get_group_invite_link, list_pending_group_members, parse_group_invite_link,
+    parse_pending_members, review_pending_group_members, GroupInviteLink, PendingGroupMember,
+};
 
 pub use mutations::{
     add_group_admin, change_group_owner, create_group, disperse_group, invite_group_members,
