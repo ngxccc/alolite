@@ -41,9 +41,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ! -x "$BIN" ]]; then
-  echo "Binary not found or not executable: $BIN" >&2
-  echo "Build it first with: cargo build --release -p alolite-desktop" >&2
-  exit 1
+  echo "Binary not found ($BIN); building release binary..." >&2
+  cargo build --release -p alolite-desktop
 fi
 
 CPU_MODEL=$(lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}' || echo "unknown")
