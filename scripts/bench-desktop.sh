@@ -125,8 +125,30 @@ sum_tree_hwm_kb() {
   echo "$total"
 }
 
+read_smaps_kb() {
+  local pid="$1"
+  local field="$2"
+  if [[ -r "/proc/${pid}/smaps_rollup" ]]; then
+    awk -v key="${field}:" '$1 == key {print $2; exit}' "/proc/${pid}/smaps_rollup" 2>/dev/null || true
+  fi
+}
+
+sum_tree_smaps_kb() {
+  local total=0
+  local p
+  for p in $1; do
+    local val
+    val=$(read_smaps_kb "$p" "$2")
+    total=$((total + ${val:-0}))
+  done
+  echo "$total"
+}
+
 PEAK_RSS_KB=""
 PEAK_TREE_RSS_KB=""
+MAIN_PSS_KB=""
+MAIN_PRIV_DIRTY_KB=""
+TREE_PSS_KB=""
 IDLE_CPU="n/a"
 IDLE_CPU_NORM="n/a"
 IDLE_CPU_MS="n/a"
@@ -159,6 +181,9 @@ if kill -0 "$APP_PID" 2>/dev/null; then
     PEAK_RSS_KB=$(awk '/^VmHWM:/ {print $2}' "/proc/${APP_PID}/status")
   fi
   PEAK_TREE_RSS_KB=$(sum_tree_hwm_kb "$TREE_PIDS")
+  MAIN_PSS_KB=$(read_smaps_kb "$APP_PID" "Pss")
+  MAIN_PRIV_DIRTY_KB=$(read_smaps_kb "$APP_PID" "Private_Dirty")
+  TREE_PSS_KB=$(sum_tree_smaps_kb "$TREE_PIDS" "Pss")
   kill "$APP_PID" 2>/dev/null || true
 fi
 wait "$APP_PID" 2>/dev/null || true
@@ -190,5 +215,6 @@ cat <<EOF
 | Peak RSS (tree total) | ${PEAK_TREE_RSS_KB:-n/a} KB (main: ${PEAK_RSS_KB:-n/a} KB) |
 | Idle CPU (tree delta) | ${IDLE_CPU_NORM}% of total (${IDLE_CPU}% 1-core, ${IDLE_CPU_MS} ms) |
 | Idle RSS (tree total) | ${IDLE_RSS_KB} KB |
+| Idle PSS (tree total) | ${TREE_PSS_KB:-n/a} KB (main: ${MAIN_PSS_KB:-n/a} KB, private dirty: ${MAIN_PRIV_DIRTY_KB:-n/a} KB) |
 | Time to first UI | ${FIRST_UI_MS:-n/a} ms |
 EOF
