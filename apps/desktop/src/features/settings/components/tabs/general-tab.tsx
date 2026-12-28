@@ -15,7 +15,9 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
       .then((val) => {
         if (active) setAutostartEnabled(Boolean(val));
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setAutostartEnabled(false);
+      });
     return () => {
       active = false;
     };
