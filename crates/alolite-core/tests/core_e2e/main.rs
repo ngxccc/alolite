@@ -207,3 +207,114 @@ async fn auth_expiry_error_code_emits_session_expired_without_corrupting_db() {
     assert_message_exists(&harness.db_path, SEEDED_OUTGOING_MSG_ID);
     assert_message_exists(&harness.db_path, SEEDED_INCOMING_MSG_ID);
 }
+
+#[tokio::test]
+async fn group_call_sfu_and_ws_signaling_e2e() {
+    use alolite_call_media::audio_mixer::PeerAudioMixer;
+    use alolite_protocol::call::group::{GroupCallEvent, GroupCallSession, GroupCallState};
+    use alolite_protocol::call::srtp::SrtpContext;
+    use tokio::net::UdpSocket;
+    use tokio::sync::{mpsc, watch};
+
+    let handler = Arc::new(|_: &http_server::CapturedRequest| {
+        FakeResponse::ok_json(encrypt_envelope(&json!({"error_code": 0, "data": {}})))
+    });
+    let harness = HermeticHarness::start(handler).await;
+
+    let invite_ws = json!({
+        "act": "request",
+        "data": { "groupId": "g-e2e-1", "callId": 4242, "isVideo": 1 }
+    });
+    let invite_ev = harness
+        .engine
+        .parse_group_call_ws_event(&invite_ws)
+        .expect("invite WS payload must parse");
+    let mut session = GroupCallSession::new();
+    session.apply(invite_ev);
+    assert_eq!(session.state(), GroupCallState::IncomingRinging);
+    session.apply(GroupCallEvent::AcceptJoin);
+    assert_eq!(session.state(), GroupCallState::Joined);
+
+    let stale_end_ws = json!({ "act": "endcall", "data": { "callId": 9999 } });
+    let stale_ev = harness
+        .engine
+        .parse_group_call_ws_event(&stale_end_ws)
+        .expect("stale endcall must parse");
+    assert!(session.apply(stale_ev).is_empty());
+    assert_eq!(session.state(), GroupCallState::Joined);
+
+    let recv_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let recv_addr = recv_sock.local_addr().unwrap();
+    let sfu_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let sfu_addr = sfu_sock.local_addr().unwrap();
+    let srtp = SrtpContext::new([0x33u8; 16], [0x55u8; 14]);
+    let (tx, mut rx) = mpsc::channel(8);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+
+    let engine = Arc::clone(&harness.engine);
+    let loop_handle = tokio::spawn(async move {
+        engine
+            .run_group_sfu_recv_loop(recv_sock, sfu_addr, srtp, tx, shutdown_rx)
+            .await
+    });
+
+    // Send non-RTP noise (STUN + RTCP) that must be filtered before decryption.
+    sfu_sock
+        .send_to(&[0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], recv_addr)
+        .await
+        .unwrap();
+    sfu_sock
+        .send_to(&[0x80, 200, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1], recv_addr)
+        .await
+        .unwrap();
+
+    // Send two encrypted srtpNoSeq RTP frames from two distinct peer SSRCs.
+    let sender_srtp = SrtpContext::new([0x33u8; 16], [0x55u8; 14]);
+    let make_rtp = |ssrc: u32, body: &[u8]| -> Vec<u8> {
+        let mut pkt = vec![0x80, 111, 0, 1, 0, 0, 0, 10];
+        pkt.extend_from_slice(&ssrc.to_be_bytes());
+        pkt.extend_from_slice(body);
+        sender_srtp.unprotect_rtp_no_seq(&pkt).unwrap()
+    };
+    sfu_sock
+        .send_to(&make_rtp(1001, b"peer-a-opus"), recv_addr)
+        .await
+        .unwrap();
+    sfu_sock
+        .send_to(&make_rtp(2002, b"peer-b-opus"), recv_addr)
+        .await
+        .unwrap();
+
+    let (ssrc1, payload1) = rx.recv().await.expect("first SFU frame");
+    let (ssrc2, payload2) = rx.recv().await.expect("second SFU frame");
+    assert_eq!(
+        (ssrc1, payload1.as_slice()),
+        (1001, b"peer-a-opus".as_slice())
+    );
+    assert_eq!(
+        (ssrc2, payload2.as_slice()),
+        (2002, b"peer-b-opus".as_slice())
+    );
+
+    let mut mixer = PeerAudioMixer::new();
+    harness
+        .engine
+        .push_group_sfu_pcm_frame(&mut mixer, ssrc1, vec![1200, -400]);
+    harness
+        .engine
+        .push_group_sfu_pcm_frame(&mut mixer, ssrc2, vec![800, 1000]);
+    let mut mixed = [0_i16; 2];
+    mixer.drain_mixed(&mut mixed);
+    assert_eq!(mixed, [2000, 600]);
+
+    shutdown_tx.send(true).unwrap();
+    loop_handle.await.unwrap().unwrap();
+
+    let matching_end_ws = json!({ "act": "endcall", "data": { "callId": 4242 } });
+    let end_ev = harness
+        .engine
+        .parse_group_call_ws_event(&matching_end_ws)
+        .unwrap();
+    session.apply(end_ev);
+    assert_eq!(session.state(), GroupCallState::Idle);
+}
