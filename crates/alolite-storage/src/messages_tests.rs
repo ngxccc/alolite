@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::models::StoredThread;
 use alolite_protocol::messaging::Thread;
