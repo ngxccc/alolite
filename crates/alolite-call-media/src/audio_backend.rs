@@ -451,6 +451,8 @@ mod pulse {
         }
 
         pub fn read_frame(&mut self, pcm: &mut [i16]) -> Result<()> {
+            #[cfg(feature = "tracy")]
+            let _tracy_span = tracing::info_span!("audio.read_frame").entered();
             if pcm.len() != FRAME_SAMPLES {
                 anyhow::bail!(
                     "expected {FRAME_SAMPLES} PCM samples for capture, got {}",

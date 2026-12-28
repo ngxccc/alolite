@@ -10,6 +10,7 @@ AloLite includes an optional `tracy` Cargo feature for real-time profiling with 
 - `crates/alolite-desktop/src/main.rs`: calls `tracy_prof::init()` after CLI/MCP early exits and logging initialization under `#[cfg(feature = "tracy")]`
 - `crates/alolite-call-media/src/engine/rtp.rs`: `call.decode_and_queue_audio` span
 - `crates/alolite-call-media/src/video/mod.rs`: `video.reassembler_push` span
+- `crates/alolite-call-media/src/audio_backend.rs`: `audio.write_frame` and `audio.read_frame` spans
 - `crates/alolite-storage/src/messages.rs`: `db.upsert_messages_batch` and `db.batch_upsert_threads_and_messages` spans
 
 ## Running
