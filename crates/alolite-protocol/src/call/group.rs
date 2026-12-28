@@ -61,6 +61,49 @@ pub fn build_group_request_params(
     ])
 }
 
+/// Basic payload builder for `/api/voicecall/group/requestcall`.
+pub fn build_group_request_call_params(group_id: &str, call_id: u32, is_video: bool) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+        ("typeRequest", Value::from(if is_video { 3 } else { 1 })),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/finish`.
+pub fn build_group_finish_params(group_id: &str, call_id: u32) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/ping` (`12097`).
+pub fn build_group_ping_params(group_id: &str, call_id: u32) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/broadcast` (`12098`).
+pub fn build_group_broadcast_params(group_id: &str, call_id: u32, data: Value) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+        ("data", data),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/sharescreen` (`12044`).
+pub fn build_group_sharescreen_params(group_id: &str, call_id: u32, enabled: bool) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+        ("isShareScreen", Value::from(u8::from(enabled))),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +124,20 @@ mod tests {
         assert_eq!(req["groupId"], "g-123");
         assert_eq!(req["members"].as_array().unwrap().len(), 2);
         assert_eq!(req["isVideo"], 0);
+
+        let req_call = build_group_request_call_params("g-123", 42, true);
+        assert_eq!(req_call["typeRequest"], 3);
+
+        let finish = build_group_finish_params("g-123", 42);
+        assert_eq!(finish["callId"], 42);
+
+        let ping = build_group_ping_params("g-123", 42);
+        assert_eq!(ping["groupId"], "g-123");
+
+        let bcast = build_group_broadcast_params("g-123", 42, Value::Bool(true));
+        assert_eq!(bcast["data"], true);
+
+        let share = build_group_sharescreen_params("g-123", 42, true);
+        assert_eq!(share["isShareScreen"], 1);
     }
 }
