@@ -62,8 +62,16 @@ pub fn clear_cache_dir(cache_dir: &Path) -> u64 {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort cache directory cleanup"
+                )]
                 let _ = std::fs::remove_dir_all(&p);
             } else {
+                #[allow(
+                    clippy::let_underscore_must_use,
+                    reason = "best-effort cache file cleanup"
+                )]
                 let _ = std::fs::remove_file(&p);
             }
         }
