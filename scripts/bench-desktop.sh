@@ -157,7 +157,7 @@ if [[ -s "$TIME_FILE" ]]; then
   fi
 fi
 
-TTFMV_MS=$(awk -F'bench:first_message_view_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
+FIRST_UI_MS=$(awk -F'bench:first_ui_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
 
 cat <<EOF
 | Metric | Value |
@@ -172,5 +172,5 @@ cat <<EOF
 | Peak RSS (main) | ${PEAK_RSS_KB:-n/a} KB |
 | Idle CPU (tree delta) | ${IDLE_CPU_NORM}% of total (${IDLE_CPU}% 1-core, ${IDLE_CPU_MS} ms) |
 | Idle RSS (tree total) | ${IDLE_RSS_KB} KB |
-| Time to first message view | ${TTFMV_MS:-n/a} ms |
+| Time to first UI | ${FIRST_UI_MS:-n/a} ms |
 EOF

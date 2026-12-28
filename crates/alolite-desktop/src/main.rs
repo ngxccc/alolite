@@ -51,6 +51,7 @@ pub(crate) const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::MAXIMIZED);
 
 fn main() -> anyhow::Result<()> {
+    let startup_instant = std::time::Instant::now();
     #[cfg(target_os = "linux")]
     if std::env::var_os("WAYLAND_DISPLAY").is_some()
         && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
@@ -174,6 +175,11 @@ fn main() -> anyhow::Result<()> {
         .manage(ScreenshotState::default())
         .manage(OcrState::default())
         .setup(move |app| {
+            logger::log_tag(
+                "bench",
+                logger::LogLevel::Info,
+                &format!("bench:first_ui_ms={}", startup_instant.elapsed().as_millis()),
+            );
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
                 Ok(ctrl) => Some(ctrl),
                 Err(err) => {
