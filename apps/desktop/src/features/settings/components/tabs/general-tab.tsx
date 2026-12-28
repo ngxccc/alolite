@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { getIpcClient } from "@/shared/api/ipc";
 import { Button } from "@/shared/ui/button";
@@ -5,6 +6,28 @@ import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitive
 import type { SettingsTabProps } from "../types";
 
 export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getIpcClient()
+      .getAutostartEnabled()
+      .then((val) => {
+        if (active) setAutostartEnabled(Boolean(val));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleAutostartChange = (next: boolean) => {
+    setAutostartEnabled(next);
+    void getIpcClient()
+      .setAutostartEnabled(next, true)
+      .catch(() => setAutostartEnabled(!next));
+  };
+
   return (
     <>
       <SectionHeading>Thông báo</SectionHeading>
@@ -48,6 +71,13 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.unload_webview_in_tray}
           disabled={!settings.minimize_to_tray}
           onChange={(v) => updateSettings({ unload_webview_in_tray: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Khởi động cùng hệ thống"
+          desc="Tự động mở AloLite ở chế độ chạy nền khi đăng nhập vào máy tính."
+          checked={autostartEnabled}
+          onChange={handleAutostartChange}
         />
       </SettingCard>
 

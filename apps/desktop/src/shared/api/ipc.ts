@@ -900,6 +900,9 @@ export const ipc = {
     });
     return typeof res === "string" ? res : null;
   },
+  getAutostartEnabled: (): Promise<boolean> => invoke<boolean>("get_autostart_enabled"),
+  setAutostartEnabled: (enabled: boolean, startHidden: boolean): Promise<boolean> =>
+    invoke<boolean>("set_autostart_enabled", { enabled, startHidden }),
 };
 
 const defaultIpcClient: IpcClient = {
