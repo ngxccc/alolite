@@ -24,6 +24,8 @@
     "format:config:check": "oxfmt --config .oxfmtrc.json --check --no-error-on-unmatched-pattern '**/*.json' '**/*.toml' '**/*.yml' '**/*.yaml'",
     "prepare": "bun scripts/setup-git-hooks.ts",
     "test:e2e": "cd apps/desktop && bun run test:e2e",
+    "test:e2e:core": "cargo test --locked -p alolite-core --test core_e2e",
+    "test:e2e:live": "cargo test --locked -p alolite-core --test core_contract_live -- --ignored --test-threads=1 --nocapture",
     "test:e2e:rust": "cargo test --locked -p alolite-core --test video_pipeline_e2e -- --include-ignored --nocapture"
   },
   "devDependencies": {
