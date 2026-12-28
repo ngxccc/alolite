@@ -84,6 +84,8 @@ impl AudioLeveler {
         reason = "audio sample scaling; precision below 2^52 is irrelevant"
     )]
     pub fn process(&mut self, samples: &mut [i16]) {
+        #[cfg(feature = "tracy")]
+        let _tracy_span = tracing::info_span!("audio.leveler_process").entered();
         if samples.is_empty() {
             return;
         }

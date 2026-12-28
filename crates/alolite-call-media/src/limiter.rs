@@ -165,6 +165,8 @@ impl PcmGainLimiter {
 
     /// Scales `samples` smoothly to `pct` (0..=200%) and applies lookahead peak limiting.
     pub fn process_pct(&mut self, samples: &mut [i16; FRAME_SAMPLES], pct: u8) {
+        #[cfg(feature = "tracy")]
+        let _tracy_span = tracing::info_span!("audio.limiter_process_pct").entered();
         let mut buf = pcm_to_f32(samples);
         let gain = f32::from(pct.min(200)) / 100.0;
         self.ramp.apply(&mut buf, gain);

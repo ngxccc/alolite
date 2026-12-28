@@ -94,6 +94,8 @@ impl<D: OpusDecoderBackend> NetEq<D> {
     }
 
     pub fn push(&mut self, seq: u16, payload: Vec<u8>) {
+        #[cfg(feature = "tracy")]
+        let _tracy_span = tracing::info_span!("neteq.push").entered();
         let idx = self.unwrap_seq(seq);
         if self.next_idx.is_some_and(|next| idx < next) {
             return;
@@ -114,6 +116,8 @@ impl<D: OpusDecoderBackend> NetEq<D> {
     }
 
     pub fn pop_frame(&mut self, out: &mut [i16; FRAME_SAMPLES]) -> Result<PopOutcome> {
+        #[cfg(feature = "tracy")]
+        let _tracy_span = tracing::info_span!("neteq.pop_frame").entered();
         // EDGE-1: Drain excess samples from prior 40/60 ms packets before popping `next_idx`.
         if self.carry_pcm.len() >= FRAME_SAMPLES {
             for sample in out.iter_mut() {
