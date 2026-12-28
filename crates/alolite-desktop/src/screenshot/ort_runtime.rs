@@ -241,6 +241,35 @@ pub async fn ensure_runtime_dylib(
     let runtime_dir = ocr_dir.join("runtime").join(ORT_RUNTIME_VERSION);
     ensure_private_dir(&runtime_dir)?;
 
+    let archive_bytes = download_verified_archive(&runtime_dir, spec, cancel, on_progress).await?;
+
+    let (dylib_bytes, dylib_sha256) = tokio::task::spawn_blocking(move || {
+        if sha256_hex(&archive_bytes) != spec.sha256 {
+            return Err(format!(
+                "Kiểm tra SHA-256 cho {} thất bại trước khi giải nén.",
+                spec.archive_name
+            ));
+        }
+        let extracted = match spec.archive_kind {
+            ArchiveKind::TarGz => extract_tgz_entry(&archive_bytes, spec.entry_suffix),
+            ArchiveKind::Zip => extract_zip_entry(&archive_bytes, spec.entry_suffix),
+        }?;
+        let digest = sha256_hex(&extracted);
+        Ok((extracted, digest))
+    })
+    .await
+    .map_err(|err| OcrError::ExecutionFailed(err.to_string()))?
+    .map_err(|err| OcrError::ExecutionFailed(format!("Giải nén ONNX Runtime thất bại: {err}")))?;
+
+    persist_extracted_runtime(&runtime_dir, spec, &dylib_bytes, &dylib_sha256).await
+}
+
+async fn download_verified_archive(
+    runtime_dir: &Path,
+    spec: RuntimeSpec,
+    cancel: &AtomicBool,
+    on_progress: &(dyn Fn(OcrProgressDto) + Send + Sync),
+) -> Result<Vec<u8>, OcrError> {
     let client = reqwest::Client::builder()
         .user_agent("alolite-desktop/1.0")
         .timeout(RUNTIME_DOWNLOAD_TIMEOUT)
@@ -356,42 +385,29 @@ pub async fn ensure_runtime_dylib(
         OcrError::ExecutionFailed(format!("Đọc lại gói ONNX Runtime thất bại: {err}"))
     })?;
     remove_file_best_effort(&tmp_archive).await;
+    Ok(archive_bytes)
+}
 
-    let (dylib_bytes, dylib_sha256) = tokio::task::spawn_blocking(move || {
-        if sha256_hex(&archive_bytes) != spec.sha256 {
-            return Err(format!(
-                "Kiểm tra SHA-256 cho {} thất bại trước khi giải nén.",
-                spec.archive_name
-            ));
-        }
-        let extracted = match spec.archive_kind {
-            ArchiveKind::TarGz => extract_tgz_entry(&archive_bytes, spec.entry_suffix),
-            ArchiveKind::Zip => extract_zip_entry(&archive_bytes, spec.entry_suffix),
-        }?;
-        let digest = sha256_hex(&extracted);
-        Ok((extracted, digest))
-    })
-    .await
-    .map_err(|err| OcrError::ExecutionFailed(err.to_string()))?
-    .map_err(|err| OcrError::ExecutionFailed(format!("Giải nén ONNX Runtime thất bại: {err}")))?;
-
+async fn persist_extracted_runtime(
+    runtime_dir: &Path,
+    spec: RuntimeSpec,
+    dylib_bytes: &[u8],
+    dylib_sha256: &str,
+) -> Result<PathBuf, OcrError> {
+    let pid = std::process::id();
     let dylib_path = runtime_dir.join(spec.dylib_name);
-    let tmp_dylib = runtime_dir.join(format!("{}.tmp.{}", spec.dylib_name, std::process::id()));
+    let tmp_dylib = runtime_dir.join(format!("{}.tmp.{pid}", spec.dylib_name));
     write_private_file_atomic(
         &dylib_path,
         &tmp_dylib,
-        &dylib_bytes,
+        dylib_bytes,
         true,
         "Ghi thư viện ONNX Runtime thất bại",
     )
     .await?;
 
     let dylib_sha_path = runtime_dir.join(format!("{}.sha256", spec.dylib_name));
-    let tmp_dylib_sha = runtime_dir.join(format!(
-        "{}.sha256.tmp.{}",
-        spec.dylib_name,
-        std::process::id()
-    ));
+    let tmp_dylib_sha = runtime_dir.join(format!("{}.sha256.tmp.{pid}", spec.dylib_name));
     write_private_file_atomic(
         &dylib_sha_path,
         &tmp_dylib_sha,
@@ -402,11 +418,7 @@ pub async fn ensure_runtime_dylib(
     .await?;
 
     let marker_path = runtime_dir.join(format!("{}.archive.sha256", spec.dylib_name));
-    let tmp_marker = runtime_dir.join(format!(
-        "{}.archive.sha256.tmp.{}",
-        spec.dylib_name,
-        std::process::id()
-    ));
+    let tmp_marker = runtime_dir.join(format!("{}.archive.sha256.tmp.{pid}", spec.dylib_name));
     write_private_file_atomic(
         &marker_path,
         &tmp_marker,
