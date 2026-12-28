@@ -1,7 +1,5 @@
 //! Group-call SFU RTP receive helper (`srtpNoSeq` + per-SSRC PCM mixer, Refs #366).
 
-#![allow(dead_code)]
-
 use std::net::SocketAddr;
 
 use alolite_call_media::audio_mixer::PeerAudioMixer;

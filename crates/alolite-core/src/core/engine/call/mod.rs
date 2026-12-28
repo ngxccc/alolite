@@ -514,4 +514,24 @@ impl CoreEngine {
     ) -> Option<alolite_protocol::call::group::GroupCallEvent> {
         alolite_protocol::call::group::GroupCallEvent::from_ws_value(value)
     }
+
+    pub fn push_group_sfu_pcm_frame(
+        &self,
+        mixer: &mut alolite_call_media::audio_mixer::PeerAudioMixer,
+        ssrc: u32,
+        pcm: Vec<i16>,
+    ) {
+        group_sfu::push_sfu_pcm_frame(mixer, ssrc, pcm);
+    }
+
+    pub async fn run_group_sfu_recv_loop(
+        &self,
+        socket: tokio::net::UdpSocket,
+        sfu_addr: SocketAddr,
+        srtp: alolite_protocol::call::srtp::SrtpContext,
+        tx: tokio::sync::mpsc::Sender<(u32, Vec<u8>)>,
+        shutdown: tokio::sync::watch::Receiver<bool>,
+    ) -> std::io::Result<()> {
+        group_sfu::run_sfu_recv_loop(socket, sfu_addr, srtp, tx, shutdown).await
+    }
 }
