@@ -88,6 +88,16 @@ jobs:
         if: needs.changes.outputs.arch_check == 'true'
         run: bun run check:arch
 
+      - name: Check PR File Size Notices
+        if: github.event_name == 'pull_request' && needs.changes.outputs.arch_check == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "${BASE_SHA}" ]; then
+            git fetch --no-tags --depth=1 origin "${BASE_SHA}"
+            bun scripts/pr-file-size-notice.ts --base "${BASE_SHA}" --head HEAD
+          fi
+
       - name: Lint Repository Scripts
         if: needs.changes.outputs.scripts_check == 'true'
         run: bun run lint:scripts

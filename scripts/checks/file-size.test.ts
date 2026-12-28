@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkFileSize, countRustProductionLines, MAX_PRODUCTION_LINES } from "./file-size.ts";
+import {
+  checkFileSize,
+  countRustProductionLines,
+  findApproachingLimitFiles,
+  MAX_PRODUCTION_LINES,
+  WARN_PRODUCTION_LINES,
+} from "./file-size.ts";
 
 function makeTempRepo(): string {
   return mkdtempSync(path.join(os.tmpdir(), "alolite-file-size-test-"));
@@ -119,6 +125,58 @@ describe("checkFileSize", () => {
       expect(violations).toHaveLength(1);
       expect(violations[0]?.rule).toBe("file-size-limit");
       expect(violations[0]?.location).toBe("apps/desktop/src/big.tsx");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("findApproachingLimitFiles", () => {
+  test("reports only touched production files between 850 and 1,000 lines sorted descending", () => {
+    const root = makeTempRepo();
+    try {
+      writeRepoFile(
+        root,
+        "crates/sample/src/below.rs",
+        repeatLines("const X: u32 = 1;", WARN_PRODUCTION_LINES - 1),
+      );
+      writeRepoFile(root, "crates/sample/src/hot.rs", repeatLines("const X: u32 = 1;", 960));
+      writeRepoFile(
+        root,
+        "crates/sample/src/over.rs",
+        repeatLines("const X: u32 = 1;", MAX_PRODUCTION_LINES + 10),
+      );
+      writeRepoFile(root, "crates/sample/src/foo_tests.rs", repeatLines("const T: u32 = 1;", 920));
+      writeRepoFile(
+        root,
+        "apps/desktop/src/near.tsx",
+        repeatLines("export const x = 1;", WARN_PRODUCTION_LINES),
+      );
+      writeRepoFile(
+        root,
+        "apps/desktop/src/near.test.tsx",
+        repeatLines("export const t = 1;", 950),
+      );
+
+      const approaching = findApproachingLimitFiles(root, [
+        "crates/sample/src/below.rs",
+        "crates/sample/src/hot.rs",
+        "crates/sample/src/over.rs",
+        "crates/sample/src/foo_tests.rs",
+        "apps/desktop/src/near.tsx",
+        "apps/desktop/src/near.test.tsx",
+        "crates/sample/src/deleted.rs",
+      ]);
+
+      expect(approaching).toEqual([
+        { path: "crates/sample/src/hot.rs", lines: 960, headroom: 40, kind: "rust" },
+        {
+          path: "apps/desktop/src/near.tsx",
+          lines: WARN_PRODUCTION_LINES,
+          headroom: MAX_PRODUCTION_LINES - WARN_PRODUCTION_LINES,
+          kind: "desktop-ts",
+        },
+      ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

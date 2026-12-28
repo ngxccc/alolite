@@ -1,9 +1,17 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parseRustFile, type TextRange } from "./rust-ast.ts";
 import { type ArchitectureViolation, walkFiles } from "./shared.ts";
 
+export const WARN_PRODUCTION_LINES = 850;
 export const MAX_PRODUCTION_LINES = 1000;
+
+export interface ApproachingFileSizeLimit {
+  readonly path: string;
+  readonly lines: number;
+  readonly headroom: number;
+  readonly kind: "rust" | "desktop-ts";
+}
 
 const RUST_SKIP_DIRS = new Set(["target", "tests"]);
 const TS_SKIP_DIRS = new Set(["node_modules", "dist"]);
@@ -121,4 +129,47 @@ export function checkFileSize(repoRoot: string): ArchitectureViolation[] {
   }
 
   return violations;
+}
+
+export function findApproachingLimitFiles(
+  repoRoot: string,
+  relativePaths: readonly string[],
+): ApproachingFileSizeLimit[] {
+  const results: ApproachingFileSizeLimit[] = [];
+  const seen = new Set<string>();
+
+  for (const rawPath of relativePaths) {
+    const relPath = rawPath.replaceAll("\\", "/").replace(/^\.\//, "");
+    if (!relPath || seen.has(relPath)) {
+      continue;
+    }
+    seen.add(relPath);
+
+    const absPath = path.join(repoRoot, relPath);
+    if (!existsSync(absPath)) {
+      continue;
+    }
+
+    let kind: "rust" | "desktop-ts" | null = null;
+    let lines = 0;
+
+    if (relPath.startsWith("crates/") && isProductionRustFile(absPath)) {
+      kind = "rust";
+      lines = countRustProductionLines(readFileSync(absPath, "utf8"));
+    } else if (relPath.startsWith("apps/desktop/src/") && isProductionDesktopTsFile(absPath)) {
+      kind = "desktop-ts";
+      lines = countLines(readFileSync(absPath, "utf8"));
+    }
+
+    if (kind && lines >= WARN_PRODUCTION_LINES && lines <= MAX_PRODUCTION_LINES) {
+      results.push({
+        path: relPath,
+        lines,
+        headroom: MAX_PRODUCTION_LINES - lines,
+        kind,
+      });
+    }
+  }
+
+  return results.toSorted((a, b) => b.lines - a.lines || a.path.localeCompare(b.path));
 }
