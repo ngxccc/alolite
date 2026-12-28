@@ -12,6 +12,7 @@ pub mod quick_messages;
 pub mod sync_ingest;
 pub mod thread_cache;
 pub mod threads;
+pub mod usage;
 
 pub use db::collect_history_db_paths;
 pub(crate) use db::is_in_memory_path;
