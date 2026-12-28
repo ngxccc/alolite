@@ -61,6 +61,23 @@ function ImageViewerModalBody({
     null,
   );
   const didDragRef = useRef(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const panRef = useRef({ x: 0, y: 0 });
+  const zoomRef = useRef(1);
+  const rafRef = useRef<number | null>(null);
+
+  const flushTransform = () => {
+    rafRef.current = null;
+    if (imgRef.current) {
+      imgRef.current.style.transform = `translate3d(${panRef.current.x}px, ${panRef.current.y}px, 0) scale(${zoomRef.current})`;
+    }
+  };
+
+  const scheduleTransform = () => {
+    if (rafRef.current === null) {
+      rafRef.current = window.requestAnimationFrame(flushTransform);
+    }
+  };
 
   const hdSrc = useMediaUrl(`hd_${viewer.texKey}`);
   const thumbSrc = useMediaUrl(viewer.texKey);
@@ -68,6 +85,8 @@ function ImageViewerModalBody({
   const copySourceUrl = src || jxlToJpgUrl(viewer.fullUrl);
 
   useEffect(() => {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setDragging(false);
@@ -75,6 +94,12 @@ function ImageViewerModalBody({
     setCopying(false);
     dragOriginRef.current = null;
     didDragRef.current = false;
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
   }, [viewer.texKey, viewer.fullUrl]);
 
   const handleCopy = async () => {
@@ -90,23 +115,29 @@ function ImageViewerModalBody({
   };
 
   const resetView = () => {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    scheduleTransform();
   };
 
   const applyZoom = (nextZoom: number) => {
     const clamped = clampZoom(nextZoom);
+    zoomRef.current = clamped;
     setZoom(clamped);
     if (clamped <= 1) {
+      panRef.current = { x: 0, y: 0 };
       setPan({ x: 0, y: 0 });
     }
+    scheduleTransform();
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!src) return;
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.15 : -0.15;
-    applyZoom(zoom * (1 + delta));
+    applyZoom(zoomRef.current * (1 + delta));
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -117,8 +148,8 @@ function ImageViewerModalBody({
     dragOriginRef.current = {
       x: e.clientX,
       y: e.clientY,
-      startX: pan.x,
-      startY: pan.y,
+      startX: panRef.current.x,
+      startY: panRef.current.y,
     };
   };
 
@@ -129,10 +160,11 @@ function ImageViewerModalBody({
     if (Math.hypot(dx, dy) > 4) {
       didDragRef.current = true;
     }
-    setPan({
+    panRef.current = {
       x: dragOriginRef.current.startX + dx,
       y: dragOriginRef.current.startY + dy,
-    });
+    };
+    scheduleTransform();
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -142,14 +174,15 @@ function ImageViewerModalBody({
     }
     setDragging(false);
     dragOriginRef.current = null;
+    setPan({ ...panRef.current });
   };
 
   const handleDoubleClick = () => {
     if (!src) return;
-    if (zoom !== 1) {
+    if (zoomRef.current !== 1) {
       resetView();
     } else {
-      setZoom(2);
+      applyZoom(2);
     }
   };
 
@@ -307,16 +340,14 @@ function ImageViewerModalBody({
         >
           {src ? (
             <img
+              ref={imgRef}
               src={src}
               alt={viewer.title || "Hình ảnh"}
               draggable={false}
               style={{
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
               }}
-              className={cn(
-                "max-h-full max-w-full origin-center object-contain shadow-2xl",
-                !dragging && "transition-transform duration-100",
-              )}
+              className="max-h-full max-w-full origin-center object-contain will-change-transform"
             />
           ) : (
             <span className="text-xs text-muted-foreground">Đang tải ảnh độ phân giải cao…</span>
