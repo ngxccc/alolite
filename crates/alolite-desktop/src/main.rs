@@ -56,6 +56,14 @@ fn main() -> anyhow::Result<()> {
         // Work around WebKitGTK DMA-BUF black-screen rendering bugs on Wayland (e.g. Hyprland).
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
+    #[cfg(feature = "tracy")]
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(tracing_tracy::TracyLayer::default()),
+        )
+        .ok();
+    }
     let argv0 = std::env::args().next().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(mcp_args) = alolite_mcp::extract_mcp_invocation_args(&argv0, &args) {
