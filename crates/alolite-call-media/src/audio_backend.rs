@@ -375,6 +375,8 @@ mod pulse {
         }
 
         pub fn write_frame(&mut self, pcm: &[i16]) -> Result<()> {
+            #[cfg(feature = "tracy")]
+            let _tracy_span = tracing::info_span!("audio.write_frame").entered();
             if pcm.len() != FRAME_SAMPLES {
                 anyhow::bail!(
                     "expected {FRAME_SAMPLES} PCM samples for playback, got {}",
