@@ -82,7 +82,7 @@ export function UpdateTab({ settings, updateSettings }: SettingsTabProps) {
                       updateInfo.download_url!,
                       updateInfo.asset_name ?? "alolite",
                       updateInfo.latest_version,
-                      updateInfo.expected_sha256,
+                      updateInfo.expected_sha256 ?? null,
                     )
                   }
                 >

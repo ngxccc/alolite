@@ -120,10 +120,10 @@ export const useCallStore = create<CallStoreState>()(
       set((state) => {
         const callChanged = state.callId !== snap.call_id;
         state.phase = snap.phase;
-        state.callId = snap.call_id;
-        state.peerId = snap.peer_id;
-        state.peerName = snap.peer_name;
-        state.peerAvatar = snap.peer_avatar;
+        state.callId = snap.call_id ?? null;
+        state.peerId = snap.peer_id ?? null;
+        state.peerName = snap.peer_name ?? null;
+        state.peerAvatar = snap.peer_avatar ?? null;
         state.isIncoming = snap.is_incoming;
         state.isMuted = snap.is_muted;
         state.isHeld = snap.is_held;
@@ -143,8 +143,8 @@ export const useCallStore = create<CallStoreState>()(
           state.nativePipOpen = false;
         }
         state.peerMuted = snap.peer_muted;
-        state.startedAtMs = snap.started_at_ms;
-        state.endReason = snap.end_reason;
+        state.startedAtMs = snap.started_at_ms ?? null;
+        state.endReason = snap.end_reason ?? null;
       }),
 
     setVideoStreamActive: (isLocal, active) =>

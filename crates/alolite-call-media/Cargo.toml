@@ -27,7 +27,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 sonora = { version = "0.3", optional = true }
-specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
+specta = { version = "2.0.0-rc.29", features = ["derive", "serde_json1"], optional = true }
 tokio = { version = "1", default-features = false, features = [
   "rt-multi-thread",
   "macros",

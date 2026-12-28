@@ -106,9 +106,9 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       } else {
         setOtpChallenge({
           targetEnabled: outcome.target_enabled,
-          message: outcome.message,
-          maskedTarget: outcome.masked_target,
-          expiresInSec: outcome.expires_in_sec,
+          message: outcome.message ?? null,
+          maskedTarget: outcome.masked_target ?? null,
+          expiresInSec: outcome.expires_in_sec ?? null,
         });
       }
     } catch (err) {

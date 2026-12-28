@@ -287,7 +287,7 @@ export function evaluateIconButtonA11y(filePath: string, sourceText: string): st
   function checkElement(opening: ts.JsxOpeningLikeElement, fullText: string): void {
     if (opening.tagName.getText(sourceFile) !== "Button") return;
     const size = getJsxStringAttribute(opening.attributes, "size");
-    if (!size || !size.startsWith("icon")) return;
+    if (!size?.startsWith("icon")) return;
     const hasName =
       hasJsxAttribute(opening.attributes, "aria-label") ||
       hasJsxAttribute(opening.attributes, "aria-labelledby") ||

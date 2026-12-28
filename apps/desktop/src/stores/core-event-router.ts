@@ -382,8 +382,8 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       }
       chat.setLocalHistoryPage(event.payload.thread_id, {
         hasMore: event.payload.has_more_local,
-        beforeTs: event.payload.next_before_ts,
-        beforeMsgId: event.payload.next_before_msg_id,
+        beforeTs: event.payload.next_before_ts ?? null,
+        beforeMsgId: event.payload.next_before_msg_id ?? null,
       });
       return;
 
@@ -579,7 +579,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "UpdateCheckFinished":
       ui.setUpdateCheckFinished(
         event.payload.ok,
-        event.payload.info,
+        event.payload.info ?? null,
         event.payload.error ?? null,
         event.payload.silent,
       );
@@ -758,7 +758,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       const friendly = event.payload.reason
         ? formatCoreErrorReason(event.payload.reason, event.payload.params)
         : formatPollErrorMessage(event.payload.error);
-      usePollStore.getState().recordActionFailure(event.payload.poll_id, friendly);
+      usePollStore.getState().recordActionFailure(event.payload.poll_id ?? null, friendly);
       if (event.payload.action !== "create_poll") {
         ui.showToast(friendly, "error");
       }
@@ -803,7 +803,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       const friendly = event.payload.reason
         ? formatCoreErrorReason(event.payload.reason, event.payload.params)
         : formatBoardErrorMessage(event.payload.error);
-      useBoardStore.getState().recordActionFailure(event.payload.scope_id, friendly);
+      useBoardStore.getState().recordActionFailure(event.payload.scope_id ?? null, friendly);
       ui.showToast(friendly, "error");
       return;
     }

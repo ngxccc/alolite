@@ -250,7 +250,7 @@ function LocationCardView({ card, flush }: { card: LocationCard; flush: boolean 
   const safeThumb = candidateThumb && candidateThumb !== failedThumbUrl ? candidateThumb : null;
   const safeHref = isSafeCardUrl(card.href) ?? buildGoogleMapsUrl(card.latitude, card.longitude);
   const coords =
-    card.latitude !== null && card.longitude !== null
+    card.latitude != null && card.longitude != null
       ? `${card.latitude.toFixed(5)}, ${card.longitude.toFixed(5)}`
       : null;
 

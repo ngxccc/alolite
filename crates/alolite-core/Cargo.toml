@@ -47,7 +47,7 @@ md-5 = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-specta = { version = "2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
+specta = { version = "2.0.0-rc.29", features = ["derive", "serde_json1"], optional = true }
 subtle = "2"
 
 # Networking & Async Runtime
@@ -63,7 +63,7 @@ tokio = { version = "1", default-features = false, features = [
 ] }
 
 # Local SQLite Storage
-rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "cache"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher", "cache"] }
 
 [dev-dependencies]
 alolite-protocol = { path = "../alolite-protocol", features = ["test-utils"] }
@@ -73,8 +73,8 @@ cbc = "0.2"
 cipher = "0.5"
 lzma-rs = "0.3.0"
 rsa = { version = "0.10", features = ["pkcs1v15"] }
-specta-serde = "0.0.15"
-specta-typescript = "0.0.15"
+specta-serde = "0.0.16"
+specta-typescript = "0.0.16"
 tempfile = "3"
 
 [lints]

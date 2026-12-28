@@ -508,7 +508,7 @@ export function evaluateCssLength(expr: string, vars: ReadonlyMap<string, string
   if (expanded === null) return null;
 
   const parsed = parseArithmeticExpression(expanded);
-  if (!parsed || !parsed.hasUnit) return null;
+  if (!parsed?.hasUnit) return null;
   return parsed.px;
 }
 

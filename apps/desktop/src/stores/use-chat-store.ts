@@ -937,7 +937,7 @@ export const useChatStore = create<ChatStoreState>()(
           if (thread) {
             thread.presentation.muted = ev.muted;
             thread.unread.muted = ev.muted;
-            thread.unread.muted_until = ev.muted_until;
+            thread.unread.muted_until = ev.muted_until ?? null;
           }
         }
         syncThreadsIndex(state);
