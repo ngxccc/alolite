@@ -8,82 +8,35 @@ export type {
 } from "./types";
 import { normalizeThreadDraft, resolveDraftReplyTarget } from "@/shared/domain/thread-drafts";
 import { readThreadDrafts, writeThreadDrafts } from "@/shared/lib/thread-drafts-storage";
-import {
-  formatThreadMessagePreview,
-  hasOriginalMessageContent,
-  mergeDeliveryState,
-  RECALLED_PLACEHOLDER,
-} from "@/shared/domain/messages";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import {
   advanceUnreadSeenFromMessages,
-  compareNumericIds,
-  compareThreadOrder,
-  createThreadProjectionContext,
-  deleteMessageFromThread,
   isThreadHidden,
-  mergeThreadInto,
-  projectThreadWithContext,
   projectThreadsWithSettings,
   reconcileSentMessage,
-  sortThreadsWithPinnedSet,
   threadUnreadCount,
   trimThreadMessagesToBudget,
 } from "@/shared/domain/threads";
+import { pruneTypingEntries, TYPING_TTL_MS } from "@/shared/domain/typing";
 import {
-  getNextTypingExpiryMs,
-  pruneTypingEntries,
-  TYPING_TIMER_BUFFER_MS,
-  TYPING_TTL_MS,
-  type TypingEntry,
-} from "@/shared/domain/typing";
-import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
+  buildThreadsIndex,
+  clearTypingPruneTimer,
+  hasActiveTypingTimer,
+  revokeBlobUrl,
+  syncThreadsIndex,
+  syncTypingPruneTimer,
+} from "./chat-store/helpers";
+import { computeMergedThreadsUpdate } from "./chat-store/merge-threads";
+import {
+  applyClearUnreadReactionLocal,
+  applyDeleteMessageLocal,
+  applyReactToMessage,
+  applyRecallMessageLocal,
+  applyUpdateMessageDelivery,
+} from "./chat-store/message-mutations";
 
-let typingPruneTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearTypingPruneTimer(): void {
-  if (typingPruneTimer !== null) {
-    clearTimeout(typingPruneTimer);
-    typingPruneTimer = null;
-  }
-}
-
-function syncTypingPruneTimer(
-  typingByThread: Readonly<Record<string, readonly TypingEntry[]>>,
-  onExpire: () => void,
-): void {
-  clearTypingPruneTimer();
-  const earliest = getNextTypingExpiryMs(typingByThread);
-  if (earliest === null) return;
-  const delay = Math.max(0, earliest - Date.now()) + TYPING_TIMER_BUFFER_MS;
-  typingPruneTimer = setTimeout(() => {
-    typingPruneTimer = null;
-    onExpire();
-  }, delay);
-}
-
-export function hasActiveTypingTimer(): boolean {
-  return typingPruneTimer !== null;
-}
-
-function revokeBlobUrl(url: string | undefined): void {
-  if (url?.startsWith("blob:")) {
-    URL.revokeObjectURL(url);
-  }
-}
-
-function buildThreadsIndex(threads: readonly Thread[]): Record<string, Thread> {
-  const next: Record<string, Thread> = {};
-  for (const thread of threads) {
-    next[thread.id] = thread;
-  }
-  return next;
-}
-
-function syncThreadsIndex(state: Pick<ChatStoreState, "threads" | "threadsById">): void {
-  state.threadsById = buildThreadsIndex(state.threads);
-}
+export { hasActiveTypingTimer };
 
 export function selectTotalUnreadCount(state: ChatStoreState): number {
   let total = 0;
@@ -410,30 +363,7 @@ export const useChatStore = create<ChatStoreState>()(
       }),
 
     clearUnreadReactionLocal: (threadId, reactionId) =>
-      set((state) => {
-        const target = state.threads.find((t) => t.id === threadId);
-        if (!target) return;
-        const point = reactionId.trim();
-        if (point) {
-          const cur = target.unread.last_seen_react_id;
-          const cmpCur = cur ? compareNumericIds(point, cur) : null;
-          if (!cur || cmpCur === null || cmpCur >= 0) {
-            target.unread.last_seen_react_id = point;
-          }
-          const active = target.unread.unread_reaction;
-          if (active) {
-            const cmpActive = active.reaction_id
-              ? compareNumericIds(active.reaction_id, point)
-              : null;
-            if (cmpActive === null || cmpActive <= 0) {
-              target.unread.unread_reaction = null;
-            }
-          }
-        } else {
-          target.unread.unread_reaction = null;
-        }
-        syncThreadsIndex(state);
-      }),
+      set((state) => applyClearUnreadReactionLocal(state, threadId, reactionId)),
 
     setRenderLimit: (threadId, limit) =>
       set((state) => {
@@ -468,158 +398,13 @@ export const useChatStore = create<ChatStoreState>()(
       }),
 
     mergeThreadsUpdate: (updates) => {
-      if (updates.length === 0) return;
-      const state = get();
-      const currentSettings = state.threadSettings;
-      const projectionCtx = currentSettings ? createThreadProjectionContext(currentSettings) : null;
-      const updatedById = new Map<string, Thread>();
-      const groupByBareId = new Map<string, Thread>();
-      for (const t of state.threads) {
-        if (t.is_group) {
-          groupByBareId.set(t.id.replace(/^(?:group_|g)/, ""), t);
-        }
-      }
-
-      for (const incoming of updates) {
-        if (!incoming.id || incoming.id === "0") continue;
-        const bareGroupId = incoming.is_group ? incoming.id.replace(/^(?:group_|g)/, "") : null;
-        const existing =
-          updatedById.get(incoming.id) ??
-          state.threadsById[incoming.id] ??
-          (bareGroupId ? groupByBareId.get(bareGroupId) : undefined);
-        const canonicalId = existing?.id ?? incoming.id;
-        let merged = existing
-          ? mergeThreadInto(
-              existing,
-              { ...incoming, id: canonicalId },
-              currentSettings?.preserve_recalled_messages ?? true,
-            )
-          : incoming;
-        const isWindowActivelyViewed =
-          typeof document === "undefined" ||
-          (!document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()));
-        if (
-          isWindowActivelyViewed &&
-          merged.id === state.selectedThreadId &&
-          (merged.unread.unread_ids.length > 0 ||
-            merged.unread.mention_ids.length > 0 ||
-            merged.unread.marked_unread)
-        ) {
-          merged = {
-            ...merged,
-            unread: {
-              ...merged.unread,
-              unread_ids: [],
-              mention_ids: [],
-              marked_unread: false,
-            },
-          };
-        }
-        if (merged.messages.length > 0) {
-          const trimmed = trimThreadMessagesToBudget(merged.messages);
-          if (trimmed !== merged.messages) {
-            merged = { ...merged, messages: trimmed };
-          }
-        }
-        if (projectionCtx) {
-          merged = projectThreadWithContext(merged, projectionCtx);
-        }
-        updatedById.set(canonicalId, merged);
-      }
-
-      if (updatedById.size === 0) return;
-
-      let nextThreads = state.threads.slice();
-      const nextById: Record<string, Thread> = { ...state.threadsById };
-      const touchedIndices: number[] = [];
-      let matchedExisting = 0;
-
-      for (let i = 0; i < nextThreads.length; i += 1) {
-        const current = nextThreads[i]!;
-        const replacement = updatedById.get(current.id);
-        if (replacement) {
-          nextThreads[i] = replacement;
-          nextById[current.id] = replacement;
-          touchedIndices.push(i);
-          matchedExisting += 1;
-          if (matchedExisting === updatedById.size) break;
-        }
-      }
-
-      if (matchedExisting < updatedById.size) {
-        for (const [id, merged] of updatedById) {
-          if (!Object.hasOwn(state.threadsById, id)) {
-            touchedIndices.push(nextThreads.length);
-            nextThreads.push(merged);
-            nextById[id] = merged;
-          }
-        }
-      }
-
-      if (projectionCtx && nextThreads.length > 1) {
-        let needsSort = false;
-        for (const idx of touchedIndices) {
-          const item = nextThreads[idx]!;
-          if (
-            idx > 0 &&
-            compareThreadOrder(nextThreads[idx - 1]!, item, projectionCtx.pinnedSet) > 0
-          ) {
-            needsSort = true;
-            break;
-          }
-          if (
-            idx + 1 < nextThreads.length &&
-            compareThreadOrder(item, nextThreads[idx + 1]!, projectionCtx.pinnedSet) > 0
-          ) {
-            needsSort = true;
-            break;
-          }
-        }
-        if (needsSort) {
-          nextThreads = sortThreadsWithPinnedSet(nextThreads, projectionCtx.pinnedSet);
-        }
-      }
-
-      const nextSelectedThreadId =
-        state.selectedThreadId && Object.hasOwn(nextById, state.selectedThreadId)
-          ? state.selectedThreadId
-          : null;
-
-      const activeThreadLost = nextSelectedThreadId !== state.selectedThreadId;
-      let nextTypingByThread: Record<string, TypingEntry[]> | null = null;
-      for (const incoming of updates) {
-        if (incoming.messages.length === 0) continue;
-        const currentTyping = (nextTypingByThread ?? state.typingByThread)[incoming.id];
-        if (!currentTyping || currentTyping.length === 0) continue;
-        const prevThread = state.threadsById[incoming.id];
-        const prevMsgIds = prevThread
-          ? new Set(prevThread.messages.map((m) => m.id).filter(Boolean))
-          : null;
-        const freshIncoming = incoming.messages.filter(
-          (m) => !m.is_outgoing && (!prevMsgIds || !m.id || !prevMsgIds.has(m.id)),
-        );
-        if (freshIncoming.length === 0) continue;
-        nextTypingByThread ??= { ...state.typingByThread };
-        const incomingSenders = new Set(
-          freshIncoming.map((m) => m.sender_id).filter((id): id is string => Boolean(id)),
-        );
-        if (!incoming.is_group || incomingSenders.size === 0) {
-          delete nextTypingByThread[incoming.id];
-        } else {
-          const remaining = currentTyping.filter((e) => !incomingSenders.has(e.senderId));
-          if (remaining.length === 0) {
-            delete nextTypingByThread[incoming.id];
-          } else {
-            nextTypingByThread[incoming.id] = remaining;
-          }
-        }
-      }
-
+      const merged = computeMergedThreadsUpdate(get(), updates);
+      if (!merged) return;
       set({
-        threads: nextThreads,
-        threadsById: nextById,
-        selectedThreadId: nextSelectedThreadId,
-        ...(activeThreadLost
+        threads: merged.nextThreads,
+        threadsById: merged.nextById,
+        selectedThreadId: merged.nextSelectedThreadId,
+        ...(merged.activeThreadLost
           ? {
               selectionMode: false,
               selectedMsgKeys: [],
@@ -627,10 +412,10 @@ export const useChatStore = create<ChatStoreState>()(
               forwardMsg: null,
             }
           : {}),
-        ...(nextTypingByThread ? { typingByThread: nextTypingByThread } : {}),
+        ...(merged.nextTypingByThread ? { typingByThread: merged.nextTypingByThread } : {}),
       });
-      if (nextTypingByThread) {
-        syncTypingPruneTimer(nextTypingByThread, () => get().pruneExpiredTyping(Date.now()));
+      if (merged.nextTypingByThread) {
+        syncTypingPruneTimer(merged.nextTypingByThread, () => get().pruneExpiredTyping(Date.now()));
       }
     },
 
@@ -647,88 +432,13 @@ export const useChatStore = create<ChatStoreState>()(
 
     updateMessageDelivery: (threadId, msgId, delivery, seenUids = [], deliveredUids = []) => {
       if (!threadId || !msgId) return;
-      set((state) => {
-        const thread = state.threads.find((t) => t.id === threadId);
-        if (!thread) return;
-        const advanceWatermark = delivery === "Delivered" || delivery === "Read";
-        let changed = false;
-        for (const m of thread.messages) {
-          if (!m.is_outgoing) continue;
-          const exactMatch = m.id === msgId || m.client_message_id === msgId;
-          const cmp = advanceWatermark && m.id ? compareNumericIds(m.id, msgId) : null;
-          const watermarkMatch = cmp !== null && cmp <= 0;
-          if (!exactMatch && !watermarkMatch) continue;
-          const next = mergeDeliveryState(m.delivery, delivery);
-          if (next !== m.delivery) {
-            m.delivery = next;
-            changed = true;
-          }
-        }
-        if (delivery === "Read" && seenUids.length > 0) {
-          const cur = state.seenByThread[threadId];
-          const cmp = cur ? compareNumericIds(msgId, cur.msgId) : 1;
-          if (!cur || (cmp !== null && cmp > 0)) {
-            state.seenByThread[threadId] = {
-              msgId,
-              uids: Array.from(new Set(seenUids.filter(Boolean))),
-            };
-          } else if (cur.msgId === msgId || cmp === 0) {
-            const merged = new Set(cur.uids);
-            for (const uid of seenUids) {
-              if (uid) merged.add(uid);
-            }
-            cur.uids = Array.from(merged);
-          }
-        }
-        if (advanceWatermark) {
-          const effectiveSeen =
-            delivery === "Read" && seenUids.length === 0 && !thread.is_group
-              ? [threadId]
-              : seenUids;
-          const effectiveDelivered =
-            deliveredUids.length === 0 && !thread.is_group ? [threadId] : deliveredUids;
-          if (effectiveSeen.length > 0 || effectiveDelivered.length > 0) {
-            const map = (state.memberDeliveryByThread[threadId] ??= {});
-            const advance = (curId: string | undefined, nextId: string): string => {
-              if (!curId) return nextId;
-              const cmp = compareNumericIds(nextId, curId);
-              return cmp !== null && cmp > 0 ? nextId : curId;
-            };
-            for (const uid of effectiveDelivered) {
-              if (!uid) continue;
-              const entry = (map[uid] ??= {});
-              entry.deliveredMsgId = advance(entry.deliveredMsgId, msgId);
-            }
-            for (const uid of effectiveSeen) {
-              if (!uid) continue;
-              const entry = (map[uid] ??= {});
-              entry.seenMsgId = advance(entry.seenMsgId, msgId);
-              entry.deliveredMsgId = advance(entry.deliveredMsgId, msgId);
-            }
-          }
-        }
-        if (changed) {
-          syncThreadsIndex(state);
-        }
-      });
+      set((state) =>
+        applyUpdateMessageDelivery(state, threadId, msgId, delivery, seenUids, deliveredUids),
+      );
     },
 
     reactToMessage: (threadId, msgId, ts, reaction, revert = false) =>
-      set((state) => {
-        const thread = state.threads.find((t) => t.id === threadId);
-        if (!thread) return;
-        for (const m of thread.messages) {
-          const matches = (msgId && m.id === msgId) || (!msgId && m.ts === ts);
-          if (!matches) continue;
-          const current = m.reactions ?? [];
-          if (revert) {
-            m.reactions = current.filter((r) => r !== reaction);
-          } else if (!current.includes(reaction)) {
-            m.reactions = [...current, reaction];
-          }
-        }
-        syncThreadsIndex(state);
-      }),
+      set((state) => applyReactToMessage(state, threadId, msgId, ts, reaction, revert)),
 
     removeThreadLocal: (threadId, aliases = []) => {
       const targets = new Set([threadId, ...aliases]);
@@ -772,141 +482,10 @@ export const useChatStore = create<ChatStoreState>()(
     },
 
     deleteMessageLocal: (threadId, msgId, ts) =>
-      set((state) => {
-        const idx = state.threads.findIndex((t) => t.id === threadId);
-        if (idx === -1) return;
-        const existing = state.threads[idx];
-        if (!existing) return;
-        const removedKeys = new Set<string>();
-        for (const m of existing.messages) {
-          const matches = (msgId && m.id === msgId) || (!msgId && m.ts === ts);
-          if (!matches) continue;
-          if (m.id) removedKeys.add(m.id);
-          if (m.client_message_id) removedKeys.add(m.client_message_id);
-        }
-        if (msgId) removedKeys.add(msgId);
-        state.threads[idx] = deleteMessageFromThread(
-          existing,
-          msgId,
-          ts,
-          state.threadSettings?.preserve_recalled_messages ?? false,
-        );
-        if (msgId) {
-          if (state.replyingTo?.id === msgId) state.replyingTo = null;
-          if (state.forwardMsg?.id === msgId) state.forwardMsg = null;
-          if (state.quoteHighlightId === msgId) state.quoteHighlightId = null;
-        } else if (state.replyingTo?.ts === ts) {
-          state.replyingTo = null;
-        }
-        if (state.forwardBatch.length > 0) {
-          state.forwardBatch = state.forwardBatch.filter(
-            (m) => !((msgId && m.id === msgId) || (!msgId && m.ts === ts)),
-          );
-        }
-        if (removedKeys.size > 0 && state.selectedMsgKeys.length > 0) {
-          state.selectedMsgKeys = state.selectedMsgKeys.filter((k) => !removedKeys.has(k));
-        }
-        const draft = state.draftsByThread[threadId];
-        if (
-          draft?.replyToId &&
-          ((msgId && draft.replyToId === msgId) || (!msgId && draft.replyTo?.ts === ts))
-        ) {
-          const updated = normalizeThreadDraft(
-            {
-              text: draft.text,
-              replyToId: null,
-              replyTo: null,
-              pendingMentions: draft.pendingMentions,
-            },
-            draft.updatedAt,
-          );
-          if (updated) {
-            state.draftsByThread[threadId] = updated;
-          } else {
-            delete state.draftsByThread[threadId];
-          }
-          writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
-        }
-        syncThreadsIndex(state);
-      }),
+      set((state) => applyDeleteMessageLocal(state, threadId, msgId, ts)),
 
     recallMessageLocal: (threadId, msgId, ts) =>
-      set((state) => {
-        const thread = state.threads.find((t) => t.id === threadId);
-        if (!thread) return;
-        const preserveRecalled = state.threadSettings?.preserve_recalled_messages ?? false;
-        let touched = false;
-        for (const m of thread.messages) {
-          const matches = (msgId && m.id === msgId) || (!msgId && m.ts === ts);
-          if (!matches) continue;
-          touched = true;
-          m.is_recalled = true;
-          if (!(preserveRecalled && hasOriginalMessageContent(m))) {
-            m.kind = "recall";
-            m.text = RECALLED_PLACEHOLDER;
-            m.sticker_id = undefined;
-            m.sticker_cate_id = undefined;
-            m.sticker_type = undefined;
-            m.link_url = undefined;
-            m.link_title = undefined;
-            m.link_desc = undefined;
-            m.link_thumb = undefined;
-            m.link_src = undefined;
-            m.call_outcome = undefined;
-            m.call_duration_secs = undefined;
-            m.poll_id = undefined;
-          }
-        }
-        if (touched) {
-          const matchesTarget = (target: ChatMessage | null | undefined) =>
-            Boolean(target && ((msgId && target.id === msgId) || (!msgId && target.ts === ts)));
-          if (state.selectedThreadId === threadId && matchesTarget(state.replyingTo)) {
-            state.replyingTo = null;
-          }
-          if (matchesTarget(state.forwardMsg)) {
-            state.forwardMsg = null;
-          }
-          if (state.forwardBatch.length > 0) {
-            state.forwardBatch = state.forwardBatch.filter((m) => !matchesTarget(m));
-          }
-          if (!preserveRecalled && state.selectedMsgKeys.length > 0) {
-            const recalledKeys = new Set<string>();
-            for (const m of thread.messages) {
-              if (matchesTarget(m)) {
-                if (m.id) recalledKeys.add(m.id);
-                if (m.client_message_id) recalledKeys.add(m.client_message_id);
-              }
-            }
-            if (msgId) recalledKeys.add(msgId);
-            if (recalledKeys.size > 0) {
-              state.selectedMsgKeys = state.selectedMsgKeys.filter((k) => !recalledKeys.has(k));
-            }
-          }
-          const draft = state.draftsByThread[threadId];
-          if (draft && (matchesTarget(draft.replyTo) || (msgId && draft.replyToId === msgId))) {
-            const updated = normalizeThreadDraft(
-              {
-                text: draft.text,
-                replyToId: null,
-                replyTo: null,
-                pendingMentions: draft.pendingMentions,
-              },
-              draft.updatedAt,
-            );
-            if (updated) {
-              state.draftsByThread[threadId] = updated;
-            } else {
-              delete state.draftsByThread[threadId];
-            }
-            writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
-          }
-          const newest = thread.messages.at(-1);
-          if (newest) {
-            thread.preview = formatThreadMessagePreview(newest, preserveRecalled);
-          }
-        }
-        syncThreadsIndex(state);
-      }),
+      set((state) => applyRecallMessageLocal(state, threadId, msgId, ts)),
 
     clearAllMessagesLocal: () => {
       clearTypingPruneTimer();
