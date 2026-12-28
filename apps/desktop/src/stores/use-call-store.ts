@@ -1,16 +1,9 @@
-import type { CallStateSnapshot } from "./types";
-export type { CallStateSnapshot } from "./types";
+import type { CallStateSnapshot, GroupCallParticipant } from "./types";
+export type { CallStateSnapshot, GroupCallParticipant } from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import type { CallPhase } from "@/shared/types/ipc.generated";
-interface GroupCallParticipantState {
-  id: string;
-  name: string;
-  avatarUrl?: string | null;
-  muted?: boolean;
-  cameraOn?: boolean;
-}
 import { useSettingsStore } from "./use-settings-store";
 import { useUIStore } from "./use-ui-store";
 
@@ -49,8 +42,8 @@ interface CallStoreState {
   speakerGainPct: number;
   voiceCallSupported: boolean;
   voiceCallReason: string | null;
-  groupParticipants: GroupCallParticipantState[];
-  setGroupParticipants: (participants: GroupCallParticipantState[]) => void;
+  groupParticipants: GroupCallParticipant[];
+  setGroupParticipants: (participants: GroupCallParticipant[]) => void;
   applyCallState: (snap: CallStateSnapshot) => void;
   setVideoStreamActive: (isLocal: boolean, active: boolean) => void;
   applyAudioLevels: (levels: {
@@ -159,6 +152,7 @@ export const useCallStore = create<CallStoreState>()(
           state.pipExpanded = false;
           state.pipFullView = false;
           state.nativePipOpen = false;
+          state.groupParticipants = [];
         }
         state.peerMuted = snap.peer_muted;
         state.startedAtMs = snap.started_at_ms ?? null;
@@ -262,6 +256,7 @@ export const useCallStore = create<CallStoreState>()(
         state.endReason = null;
         state.micLevel = 0;
         state.speakerLevel = 0;
+        state.groupParticipants = [];
       }),
 
     startCall: async (peerId, peerName, peerAvatar) => {

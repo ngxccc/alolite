@@ -177,7 +177,9 @@ pub enum GroupCallEvent {
         is_video: bool,
     },
     AcceptJoin,
-    Leave,
+    Leave {
+        call_id: Option<u32>,
+    },
 }
 
 /// Side effects emitted by [`GroupCallSession::apply`] (WIP).
@@ -209,7 +211,7 @@ impl GroupCallEvent {
                 call_id: call_id?,
                 is_video,
             }),
-            "endcall" | "cancel" | "finish" => Some(Self::Leave),
+            "endcall" | "cancel" | "finish" => Some(Self::Leave { call_id }),
             _ => None,
         }
     }
@@ -280,11 +282,19 @@ impl GroupCallSession {
                 self.is_video = is_video;
                 vec![GroupCallEffect::StateChanged(self.state)]
             }
-            GroupCallEvent::AcceptJoin if self.state == GroupCallState::IncomingRinging => {
+            GroupCallEvent::AcceptJoin
+                if matches!(
+                    self.state,
+                    GroupCallState::IncomingRinging | GroupCallState::OutgoingRinging
+                ) =>
+            {
                 self.state = GroupCallState::Joined;
                 vec![GroupCallEffect::StateChanged(self.state)]
             }
-            GroupCallEvent::Leave if self.state != GroupCallState::Idle => {
+            GroupCallEvent::Leave { call_id }
+                if self.state != GroupCallState::Idle
+                    && call_id.is_none_or(|id| self.call_id == Some(id)) =>
+            {
                 self.state = GroupCallState::Idle;
                 self.group_id = None;
                 self.call_id = None;

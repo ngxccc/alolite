@@ -633,3 +633,11 @@ export interface SettingsStoreState {
   saveAutoreplyRules: (rules: AutoReplyRule[]) => Promise<void>;
   resetAccountSettings: () => void;
 }
+
+export interface GroupCallParticipant {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  muted?: boolean;
+  cameraOn?: boolean;
+}

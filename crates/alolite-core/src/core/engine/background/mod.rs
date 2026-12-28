@@ -82,7 +82,7 @@ impl CoreEngine {
                 } else if let Some(group_ev) = self.parse_group_call_ws_event(item) {
                     alolite_common::logger::log_tag(
                         "call::group",
-                        alolite_common::logger::LogLevel::Info,
+                        alolite_common::logger::LogLevel::Debug,
                         &format!("received group call WS event: {group_ev:?}"),
                     );
                 }

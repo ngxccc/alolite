@@ -1,12 +1,6 @@
 import { UserAvatar } from "@/shared/ui/user-avatar";
-
-export interface GroupCallParticipant {
-  id: string;
-  name: string;
-  avatarUrl?: string | null;
-  muted?: boolean;
-  cameraOn?: boolean;
-}
+import type { GroupCallParticipant } from "@/stores/types";
+export type { GroupCallParticipant } from "@/stores/types";
 
 interface GroupCallGridProps {
   participants: GroupCallParticipant[];

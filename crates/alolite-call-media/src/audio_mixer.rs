@@ -1,11 +1,15 @@
 //! Multi-peer PCM audio mixer for group voice/video calls (WIP, Refs #366).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-/// Per-SSRC frame buffer that mixes active group-call peers into one output frame.
+/// Maximum queued frames retained per peer SSRC to absorb bursty network jitter
+/// without introducing unbounded playback latency.
+const MAX_QUEUED_FRAMES_PER_PEER: usize = 4;
+
+/// Per-SSRC jitter-buffered mixer that combines active group-call peers into one output frame.
 #[derive(Debug, Default)]
 pub struct PeerAudioMixer {
-    frames: HashMap<u32, Vec<i16>>,
+    queues: HashMap<u32, VecDeque<Vec<i16>>>,
 }
 
 impl PeerAudioMixer {
@@ -14,21 +18,36 @@ impl PeerAudioMixer {
         Self::default()
     }
 
-    /// Stores the latest decoded mono `i16` PCM frame for a remote `ssrc`.
+    /// Enqueues a decoded mono `i16` PCM frame for a remote `ssrc`,
+    /// evicting the oldest queued frame if the peer exceeds [`MAX_QUEUED_FRAMES_PER_PEER`].
     pub fn push_peer_frame(&mut self, ssrc: u32, pcm: Vec<i16>) {
-        self.frames.insert(ssrc, pcm);
+        let queue = self.queues.entry(ssrc).or_default();
+        if queue.len() >= MAX_QUEUED_FRAMES_PER_PEER {
+            queue.pop_front();
+        }
+        queue.push_back(pcm);
     }
 
     /// Removes a peer when they leave the group call.
     pub fn remove_peer(&mut self, ssrc: u32) {
-        self.frames.remove(&ssrc);
+        self.queues.remove(&ssrc);
     }
 
-    /// Mixes all queued peer frames into `out` and clears the buffer for the next tick.
+    /// Pops one frame per active peer, mixes them into `out`, and drops empty peer queues.
     pub fn drain_mixed(&mut self, out: &mut [i16]) {
-        let streams: Vec<&[i16]> = self.frames.values().map(Vec::as_slice).collect();
+        if self.queues.is_empty() {
+            out.fill(0);
+            return;
+        }
+        let mut popped: Vec<Vec<i16>> = Vec::with_capacity(self.queues.len());
+        self.queues.retain(|_, queue| {
+            if let Some(frame) = queue.pop_front() {
+                popped.push(frame);
+            }
+            !queue.is_empty()
+        });
+        let streams: Vec<&[i16]> = popped.iter().map(Vec::as_slice).collect();
         mix_pcm_frames(&streams, out);
-        self.frames.clear();
     }
 }
 
@@ -73,13 +92,18 @@ mod tests {
     }
 
     #[test]
-    fn peer_audio_mixer_drains_and_clears_frames() {
+    fn peer_audio_mixer_buffers_jitter_and_drains_in_order() {
         let mut mixer = PeerAudioMixer::new();
         mixer.push_peer_frame(1, vec![1000, 2000]);
+        mixer.push_peer_frame(1, vec![300, 400]);
         mixer.push_peer_frame(2, vec![500, -500]);
+
         let mut out = [0_i16; 2];
         mixer.drain_mixed(&mut out);
         assert_eq!(out, [1500, 1500]);
+
+        mixer.drain_mixed(&mut out);
+        assert_eq!(out, [300, 400]);
 
         mixer.drain_mixed(&mut out);
         assert_eq!(out, [0, 0]);

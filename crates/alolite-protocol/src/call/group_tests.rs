@@ -93,7 +93,7 @@ fn group_call_session_incoming_join_and_leave_lifecycle() {
         vec![GroupCallEffect::StateChanged(GroupCallState::Joined)]
     );
 
-    let leave_eff = s.apply(GroupCallEvent::Leave);
+    let leave_eff = s.apply(GroupCallEvent::Leave { call_id: Some(777) });
     assert_eq!(s.state(), GroupCallState::Idle);
     assert_eq!(
         leave_eff,
@@ -118,10 +118,12 @@ fn group_call_event_parses_ws_invite_and_leave() {
         })
     );
 
-    let end = serde_json::json!({ "act": "endcall", "data": {} });
+    let end = serde_json::json!({ "act": "endcall", "data": { "callId": 9001 } });
     assert_eq!(
         GroupCallEvent::from_ws_value(&end),
-        Some(GroupCallEvent::Leave)
+        Some(GroupCallEvent::Leave {
+            call_id: Some(9001)
+        })
     );
 
     let unknown = serde_json::json!({ "act": "noop" });
@@ -133,7 +135,7 @@ fn group_call_session_enforces_single_active_call_and_ignores_invalid_transition
     let mut s = GroupCallSession::new();
     // AcceptJoin and Leave while Idle are no-ops.
     assert!(s.apply(GroupCallEvent::AcceptJoin).is_empty());
-    assert!(s.apply(GroupCallEvent::Leave).is_empty());
+    assert!(s.apply(GroupCallEvent::Leave { call_id: None }).is_empty());
     assert_eq!(s.state(), GroupCallState::Idle);
 
     // First invite transitions to IncomingRinging.
@@ -149,6 +151,12 @@ fn group_call_session_enforces_single_active_call_and_ignores_invalid_transition
         )]
     );
 
+    // Stale Leave for another call_id must not tear down active call.
+    assert!(s
+        .apply(GroupCallEvent::Leave { call_id: Some(999) })
+        .is_empty());
+    assert_eq!(s.state(), GroupCallState::IncomingRinging);
+
     // Duplicate/second invite while active is ignored (INV-7).
     assert!(s
         .apply(GroupCallEvent::IncomingInvite {
@@ -160,4 +168,27 @@ fn group_call_session_enforces_single_active_call_and_ignores_invalid_transition
     assert_eq!(s.group_id(), Some("g-1"));
     assert_eq!(s.call_id(), Some(1));
     assert!(!s.is_video());
+}
+
+#[test]
+fn group_call_session_outgoing_transitions_to_joined() {
+    let mut s = GroupCallSession::new();
+    let eff = s.apply(GroupCallEvent::StartOutgoing {
+        group_id: "g-out".into(),
+        call_id: 55,
+        is_video: false,
+    });
+    assert_eq!(
+        eff,
+        vec![GroupCallEffect::StateChanged(
+            GroupCallState::OutgoingRinging
+        )]
+    );
+
+    let joined = s.apply(GroupCallEvent::AcceptJoin);
+    assert_eq!(s.state(), GroupCallState::Joined);
+    assert_eq!(
+        joined,
+        vec![GroupCallEffect::StateChanged(GroupCallState::Joined)]
+    );
 }
