@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -102,4 +101,29 @@ fn group_call_session_incoming_join_and_leave_lifecycle() {
     );
     assert_eq!(s.group_id(), None);
     assert_eq!(s.call_id(), None);
+}
+
+#[test]
+fn group_call_event_parses_ws_invite_and_leave() {
+    let invite = serde_json::json!({
+        "act": "request",
+        "data": { "groupId": "g-42", "callId": 9001, "isVideo": 1 }
+    });
+    assert_eq!(
+        GroupCallEvent::from_ws_value(&invite),
+        Some(GroupCallEvent::IncomingInvite {
+            group_id: "g-42".into(),
+            call_id: 9001,
+            is_video: true,
+        })
+    );
+
+    let end = serde_json::json!({ "act": "endcall", "data": {} });
+    assert_eq!(
+        GroupCallEvent::from_ws_value(&end),
+        Some(GroupCallEvent::Leave)
+    );
+
+    let unknown = serde_json::json!({ "act": "noop" });
+    assert_eq!(GroupCallEvent::from_ws_value(&unknown), None);
 }

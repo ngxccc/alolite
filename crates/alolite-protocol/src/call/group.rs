@@ -186,6 +186,35 @@ pub enum GroupCallEffect {
     StateChanged(GroupCallState),
 }
 
+impl GroupCallEvent {
+    /// Parses a normalized group call event from a WS/poll JSON payload (WIP).
+    pub fn from_ws_value(value: &Value) -> Option<Self> {
+        let act = value.get("act").and_then(Value::as_str)?;
+        let data = value.get("data").unwrap_or(value);
+        let group_id = data
+            .get("groupId")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let call_id = data
+            .get("callId")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        let is_video = data
+            .get("isVideo")
+            .and_then(Value::as_u64)
+            .is_some_and(|v| v != 0);
+        match act {
+            "request" | "requestcall" => Some(Self::IncomingInvite {
+                group_id: group_id?,
+                call_id: call_id?,
+                is_video,
+            }),
+            "endcall" | "cancel" | "finish" => Some(Self::Leave),
+            _ => None,
+        }
+    }
+}
+
 /// Minimal state machine for a single active group call (WIP).
 #[derive(Debug, Clone)]
 pub struct GroupCallSession {
