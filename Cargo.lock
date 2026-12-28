@@ -91,6 +91,7 @@ dependencies = [
  "specta",
  "tempfile",
  "tokio",
+ "tracing",
  "windows",
 ]
 
@@ -285,6 +286,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "tracing",
  "zeroize",
 ]
 
