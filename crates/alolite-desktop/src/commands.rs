@@ -374,8 +374,10 @@ pub fn get_system_theme() -> Option<&'static str> {
 #[tauri::command]
 pub async fn capture_region_screenshot(
     app: AppHandle,
+    delay_ms: Option<i64>,
 ) -> Result<Option<CapturedScreenshot>, CoreErrorDto> {
-    crate::screenshot::capture_region_screenshot(&app)
+    let clamped = crate::screenshot::clamp_capture_delay_ms(delay_ms);
+    crate::screenshot::capture_region_screenshot_with_delay(&app, clamped)
         .await
         .map_err(CoreErrorDto::internal)
 }

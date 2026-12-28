@@ -138,7 +138,26 @@ fn generate_screenshot_file_name() -> String {
     format!("screenshot_{millis}.png")
 }
 
+/// Upper bound (10 seconds) for configurable screenshot capture delays.
+pub const MAX_CAPTURE_DELAY_MS: u64 = 10_000;
+
+/// Clamps an optional capture delay in milliseconds to `[0, MAX_CAPTURE_DELAY_MS]`.
+pub fn clamp_capture_delay_ms(delay_ms: Option<i64>) -> u64 {
+    match delay_ms {
+        Some(v) if v <= 0 => 0,
+        Some(v) => (v as u64).min(MAX_CAPTURE_DELAY_MS),
+        None => 0,
+    }
+}
+
 pub async fn capture_region_png_bytes(app: &AppHandle) -> Result<Option<Vec<u8>>, String> {
+    capture_region_png_bytes_with_delay(app, 0).await
+}
+
+pub async fn capture_region_png_bytes_with_delay(
+    app: &AppHandle,
+    delay_ms: u64,
+) -> Result<Option<Vec<u8>>, String> {
     let state = app.state::<ScreenshotState>();
     let Some(_guard) = state.try_acquire() else {
         logger::log_tag(
@@ -148,6 +167,11 @@ pub async fn capture_region_png_bytes(app: &AppHandle) -> Result<Option<Vec<u8>>
         );
         return Ok(None);
     };
+
+    let clamped = delay_ms.min(MAX_CAPTURE_DELAY_MS);
+    if clamped > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(clamped)).await;
+    }
 
     let raw_bytes = capture_platform_png().await?;
     match raw_bytes {
@@ -162,7 +186,14 @@ pub async fn capture_region_png_bytes(app: &AppHandle) -> Result<Option<Vec<u8>>
 pub async fn capture_region_screenshot(
     app: &AppHandle,
 ) -> Result<Option<CapturedScreenshot>, String> {
-    match capture_region_png_bytes(app).await? {
+    capture_region_screenshot_with_delay(app, 0).await
+}
+
+pub async fn capture_region_screenshot_with_delay(
+    app: &AppHandle,
+    delay_ms: u64,
+) -> Result<Option<CapturedScreenshot>, String> {
+    match capture_region_png_bytes_with_delay(app, delay_ms).await? {
         None => Ok(None),
         Some(bytes) => validate_and_encode_png(&bytes).map(Some),
     }
@@ -527,5 +558,18 @@ mod tests {
             "alolite".to_string(),
             "--screenshot".to_string()
         ]));
+    }
+
+    #[test]
+    fn clamp_capture_delay_ms_bounds_invalid_and_extreme_values() {
+        assert_eq!(clamp_capture_delay_ms(None), 0);
+        assert_eq!(clamp_capture_delay_ms(Some(0)), 0);
+        assert_eq!(clamp_capture_delay_ms(Some(-1)), 0);
+        assert_eq!(clamp_capture_delay_ms(Some(i64::MIN)), 0);
+        assert_eq!(clamp_capture_delay_ms(Some(100)), 100);
+        assert_eq!(clamp_capture_delay_ms(Some(500)), 500);
+        assert_eq!(clamp_capture_delay_ms(Some(10_000)), MAX_CAPTURE_DELAY_MS);
+        assert_eq!(clamp_capture_delay_ms(Some(15_000)), MAX_CAPTURE_DELAY_MS);
+        assert_eq!(clamp_capture_delay_ms(Some(i64::MAX)), MAX_CAPTURE_DELAY_MS);
     }
 }
