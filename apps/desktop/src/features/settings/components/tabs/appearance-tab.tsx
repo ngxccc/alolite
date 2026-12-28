@@ -3,6 +3,7 @@ import { RadioGroup, RadioGroupItem } from "@/shared/ui/radio-group";
 import { cn } from "cn";
 import { SectionHeading, SelectRow, SettingCard, ThemeThumbnail } from "../primitives";
 import type { SettingsTabProps } from "../types";
+import { ChatWallpaperSettings } from "./appearance/chat-wallpaper-settings";
 
 export function AppearanceTab({ settings, updateSettings }: SettingsTabProps) {
   return (
@@ -69,6 +70,8 @@ export function AppearanceTab({ settings, updateSettings }: SettingsTabProps) {
           ]}
         />
       </SettingCard>
+
+      <ChatWallpaperSettings />
     </>
   );
 }
