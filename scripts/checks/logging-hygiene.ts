@@ -321,6 +321,7 @@ export function checkLoggingHygiene(repoRoot: string): ArchitectureViolation[] {
       const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
       const isLogger =
         rel === "crates/alolite-common/src/logger.rs" ||
+        rel.startsWith("crates/alolite-common/src/logger/") ||
         rel === "crates/alolite-core/src/common/logger.rs";
       const allowRawPrint = isLogger;
       const allowDevMode = isLogger || rel === "crates/alolite-core/src/core/engine/maintenance.rs";
