@@ -9,6 +9,7 @@ pub mod limiter;
 pub mod media_timer;
 pub mod neteq;
 pub mod opus_codec;
+pub mod ringtone;
 pub mod screen;
 pub mod teardown;
 pub mod video;
@@ -68,6 +69,10 @@ pub use neteq::{NetEq, NetEqConfig, PopOutcome};
 #[cfg(alolite_call_native)]
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
 pub use opus_codec::{NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend};
+pub use ringtone::{
+    is_supported_ringtone_extension, resolve_ringtone_source, validate_custom_audio_path,
+    RingtoneSource, RingtoneValidationError, ALLOWED_RINGTONE_EXTENSIONS, MAX_RINGTONE_FILE_BYTES,
+};
 
 #[cfg(all(target_os = "linux", feature = "call"))]
 pub use screen::XdgPortalScreenCapture;
