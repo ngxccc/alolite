@@ -320,6 +320,8 @@ impl VideoAssembler {
     }
 
     pub fn push(&mut self, pkt: &VideoRtpPacket, now_ms: u64) -> Vec<AssembledVideoFrame> {
+        #[cfg(feature = "tracy")]
+        let _tracy_span = tracing::info_span!("video.reassembler_push").entered();
         let mut emitted = Vec::new();
         let allowed_pt = if self.group {
             pkt.pt != VIDEO_FEC_PT && (96..=127).contains(&pkt.pt)
