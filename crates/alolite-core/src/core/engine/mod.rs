@@ -35,6 +35,8 @@ mod dispatch;
 mod lifecycle;
 mod maintenance;
 mod media;
+mod media_files;
+mod media_stickers;
 mod messaging;
 mod polls;
 mod quick_messages;

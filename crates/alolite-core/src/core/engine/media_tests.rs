@@ -1,4 +1,6 @@
 use super::*;
+use crate::core::engine::media_files::sanitize_download_filename;
+use alolite_protocol::session::Session;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
