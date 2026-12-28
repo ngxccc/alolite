@@ -17,6 +17,10 @@ AloLite includes an optional `tracy` Cargo feature for real-time profiling with 
 cargo run --release -p alolite-desktop --features tracy
 ```
 
+## Protocol compatibility
+
+`tracing-tracy 0.11.4` pulls `tracy-client-sys 0.29.0`, which uses **`ProtocolVersion = 82`** — compatible with **Tracy `v0.14.0` / `v0.14.1`** (`tracy-capture` / `tracy-csvexport`). Tracy `0.15.0` is incompatible until a newer `tracy-client-sys` release is published.
+
 ## Capturing & exporting (CLI)
 
 If `tracy-capture` and `tracy-csvexport` are installed:
