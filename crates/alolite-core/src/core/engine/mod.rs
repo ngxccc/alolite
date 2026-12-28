@@ -36,6 +36,7 @@ mod lifecycle;
 mod maintenance;
 mod media;
 mod messaging;
+mod messaging_groups;
 mod polls;
 mod quick_messages;
 mod social;
