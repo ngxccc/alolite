@@ -45,7 +45,7 @@ if [[ ! -x "$BIN" ]]; then
   cargo build --release -p alolite-desktop
 fi
 
-CPU_MODEL=$(lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}' || echo "unknown")
+CPU_MODEL=$(LC_ALL=C lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}' || echo "unknown")
 OS_INFO=$(uname -srm)
 START_MS=$(date +%s%3N)
 
@@ -53,14 +53,22 @@ LOG_FILE=$(mktemp /tmp/alolite-bench-XXXXXX.log)
 TIME_FILE=$(mktemp /tmp/alolite-bench-time-XXXXXX.log)
 trap 'rm -f "$LOG_FILE" "$TIME_FILE"' EXIT
 
-/usr/bin/time -v -o "$TIME_FILE" "$BIN" >"$LOG_FILE" 2>&1 &
+if [[ -x /usr/bin/time ]]; then
+  /usr/bin/time -v -o "$TIME_FILE" "$BIN" >"$LOG_FILE" 2>&1 &
+else
+  "$BIN" >"$LOG_FILE" 2>&1 &
+fi
 APP_PID=$!
 
+PEAK_RSS_KB=""
 sleep "$WARMUP_SECS"
 if kill -0 "$APP_PID" 2>/dev/null; then
   PS_LINE=$(ps -p "$APP_PID" -o pcpu=,rss= | tr -s ' ')
   IDLE_CPU=$(echo "$PS_LINE" | awk '{print $1}')
   IDLE_RSS_KB=$(echo "$PS_LINE" | awk '{print $2}')
+  if [[ -r "/proc/${APP_PID}/status" ]]; then
+    PEAK_RSS_KB=$(awk '/^VmHWM:/ {print $2}' "/proc/${APP_PID}/status")
+  fi
   kill "$APP_PID" 2>/dev/null || true
 else
   IDLE_CPU="n/a"
@@ -70,7 +78,12 @@ wait "$APP_PID" 2>/dev/null || true
 
 END_MS=$(date +%s%3N)
 ELAPSED_MS=$((END_MS - START_MS))
-PEAK_RSS_KB=$(awk -F: '/Maximum resident set size/ {gsub(/[^0-9]/, "", $2); print $2}' "$TIME_FILE")
+if [[ -s "$TIME_FILE" ]]; then
+  TIME_PEAK=$(awk -F: '/Maximum resident set size/ {gsub(/[^0-9]/, "", $2); print $2}' "$TIME_FILE")
+  if [[ -n "$TIME_PEAK" ]]; then
+    PEAK_RSS_KB="$TIME_PEAK"
+  fi
+fi
 
 cat <<EOF
 | Metric | Value |
