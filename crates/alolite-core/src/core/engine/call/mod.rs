@@ -18,6 +18,7 @@ use alolite_protocol::call::signaling::{
 use alolite_protocol::call::{CallDirection, CallEndReason, CallSession, CallState};
 use alolite_protocol::session::Session;
 
+pub mod group_screen_share;
 mod media;
 mod signaling;
 #[cfg(test)]
