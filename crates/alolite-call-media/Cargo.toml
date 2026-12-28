@@ -11,7 +11,14 @@ description = "Real-time audio/video call media pipeline, DSP, and codecs for Al
 
 [features]
 default = []
-call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet", "dep:opusic-sys", "dep:ashpd"]
+call = [
+  "dep:pkg-config",
+  "dep:cc",
+  "dep:sonora",
+  "dep:alolite-deepfilternet",
+  "dep:opusic-sys",
+  "dep:ashpd",
+]
 typegen = ["dep:specta", "alolite-common/typegen", "alolite-protocol/typegen"]
 
 [build-dependencies]
