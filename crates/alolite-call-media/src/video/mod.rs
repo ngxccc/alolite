@@ -402,9 +402,7 @@ impl CameraBackend for NullCameraBackend {
 }
 
 mod camera;
-pub use camera::list_camera_devices;
-#[cfg(all(alolite_call_native, target_os = "linux"))]
-pub use camera::V4l2FfmpegCamera;
+pub use camera::*;
 
 #[cfg(test)]
 mod tests;
