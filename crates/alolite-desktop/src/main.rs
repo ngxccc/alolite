@@ -15,6 +15,8 @@ mod notifications;
 mod screenshot;
 mod state;
 mod system_theme;
+#[cfg(feature = "tracy")]
+mod tracy_prof;
 mod tray;
 mod window_shell;
 #[cfg(any(windows, test))]
@@ -57,13 +59,7 @@ fn main() -> anyhow::Result<()> {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
     #[cfg(feature = "tracy")]
-    {
-        use tracing_subscriber::layer::SubscriberExt;
-        tracing::subscriber::set_global_default(
-            tracing_subscriber::registry().with(tracing_tracy::TracyLayer::default()),
-        )
-        .ok();
-    }
+    tracy_prof::init();
     let argv0 = std::env::args().next().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(mcp_args) = alolite_mcp::extract_mcp_invocation_args(&argv0, &args) {
