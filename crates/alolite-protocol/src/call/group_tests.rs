@@ -1,0 +1,105 @@
+
+use super::*;
+
+#[test]
+fn group_call_payload_builders_produce_expected_fields() {
+    let rr = build_group_ring_ring_params("g-123", 42, 0);
+    assert_eq!(rr["groupId"], "g-123");
+    assert_eq!(rr["callId"], 42);
+    assert_eq!(rr["status"], 0);
+
+    let join = build_group_join_params("g-123", 42, true);
+    assert_eq!(join["groupId"], "g-123");
+    assert_eq!(join["callId"], 42);
+    assert_eq!(join["isVideo"], 1);
+
+    let req = build_group_request_params("g-123", 42, &["u1".into(), "u2".into()], false);
+    assert_eq!(req["groupId"], "g-123");
+    assert_eq!(req["members"].as_array().unwrap().len(), 2);
+    assert_eq!(req["isVideo"], 0);
+
+    let req_call = build_group_request_call_params("g-123", 42, true);
+    assert_eq!(req_call["typeRequest"], 3);
+
+    let finish = build_group_finish_params("g-123", 42);
+    assert_eq!(finish["callId"], 42);
+
+    let ping = build_group_ping_params("g-123", 42);
+    assert_eq!(ping["groupId"], "g-123");
+
+    let bcast = build_group_broadcast_params("g-123", 42, Value::Bool(true));
+    assert_eq!(bcast["data"], true);
+
+    let share = build_group_sharescreen_params("g-123", 42, true);
+    assert_eq!(share["isShareScreen"], 1);
+}
+
+#[test]
+fn group_call_state_serde_roundtrip() {
+    for state in [
+        GroupCallState::Idle,
+        GroupCallState::OutgoingRinging,
+        GroupCallState::IncomingRinging,
+        GroupCallState::Joined,
+        GroupCallState::Ending,
+    ] {
+        let encoded = serde_json::to_string(&state).unwrap();
+        let decoded: GroupCallState = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, state);
+    }
+}
+
+#[test]
+fn group_call_builders_cover_audio_video_and_edge_cases() {
+    let audio_req_call = build_group_request_call_params("g-1", 100, false);
+    assert_eq!(audio_req_call["typeRequest"], 1);
+
+    let video_req = build_group_request_params("g-1", 100, &[], true);
+    assert_eq!(video_req["members"].as_array().unwrap().len(), 0);
+    assert_eq!(video_req["isVideo"], 1);
+
+    let decline_rr = build_group_ring_ring_params("g-1", 100, 3);
+    assert_eq!(decline_rr["status"], 3);
+
+    let stop_share = build_group_sharescreen_params("g-1", 100, false);
+    assert_eq!(stop_share["isShareScreen"], 0);
+
+    let nested = serde_json::json!({"kind": "mute", "muted": true});
+    let bcast = build_group_broadcast_params("g-1", 100, nested.clone());
+    assert_eq!(bcast["data"], nested);
+}
+
+#[test]
+fn group_call_session_incoming_join_and_leave_lifecycle() {
+    let mut s = GroupCallSession::new();
+    assert_eq!(s.state(), GroupCallState::Idle);
+
+    let eff = s.apply(GroupCallEvent::IncomingInvite {
+        group_id: "g-9".into(),
+        call_id: 777,
+        is_video: true,
+    });
+    assert_eq!(s.state(), GroupCallState::IncomingRinging);
+    assert_eq!(
+        eff,
+        vec![GroupCallEffect::StateChanged(
+            GroupCallState::IncomingRinging
+        )]
+    );
+
+    let join_eff = s.apply(GroupCallEvent::AcceptJoin);
+    assert_eq!(s.state(), GroupCallState::Joined);
+    assert_eq!(
+        join_eff,
+        vec![GroupCallEffect::StateChanged(GroupCallState::Joined)]
+    );
+
+    let leave_eff = s.apply(GroupCallEvent::Leave);
+    assert_eq!(s.state(), GroupCallState::Idle);
+    assert_eq!(
+        leave_eff,
+        vec![GroupCallEffect::StateChanged(GroupCallState::Idle)]
+    );
+    assert_eq!(s.group_id(), None);
+    assert_eq!(s.call_id(), None);
+}
