@@ -506,4 +506,11 @@ impl CoreEngine {
             .map(|(_, name, _)| name.clone());
         (found_name, explicit_avatar)
     }
+
+    pub fn parse_group_call_ws_event(
+        &self,
+        value: &serde_json::Value,
+    ) -> Option<alolite_protocol::call::GroupCallEvent> {
+        alolite_protocol::call::GroupCallEvent::from_ws_value(value)
+    }
 }

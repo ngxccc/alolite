@@ -28,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
 import { useCallStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { GroupCallGrid, type GroupCallParticipant } from "./group-call-grid";
 import { VideoCallPip, isVideoCallPipVisible } from "./video-call-pip";
 
 export function getCallStatusText(phase: CallPhase, elapsedSecs: number, isMuted = false): string {
@@ -247,7 +248,11 @@ function CallAudioSettingsPopover() {
   );
 }
 
-export function ActiveCallBar() {
+export function ActiveCallBar({
+  groupParticipants,
+}: {
+  groupParticipants?: GroupCallParticipant[];
+} = {}) {
   const phase = useCallStore((s) => s.phase);
   const peerId = useCallStore((s) => s.peerId);
   const peerName = useCallStore((s) => s.peerName);
@@ -556,6 +561,9 @@ export function ActiveCallBar() {
           </Button>
         </div>
       </div>
+      {groupParticipants && groupParticipants.length > 0 && (
+        <GroupCallGrid participants={groupParticipants} />
+      )}
       <VideoCallPip elapsedSecs={elapsedSecs} />
     </>
   );
