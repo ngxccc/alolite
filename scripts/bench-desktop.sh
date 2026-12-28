@@ -11,8 +11,9 @@ usage() {
 Usage: scripts/bench-desktop.sh [--bin PATH] [--warmup SECONDS] [--sample SECONDS]
 
 Measures idle CPU% (delta over process tree including WebKit child processes),
-idle RSS (tree total), peak RSS (main process), and optional
-first-message-view log marker for the AloLite desktop release binary.
+idle RSS/PSS (tree total), peak RSS (main process and process tree), and
+cold-start timing markers (enabled via ALOLITE_BENCH=1) for the AloLite
+desktop release binary.
 
 Options:
   --bin PATH        Path to a prebuilt desktop binary (skips cargo build)
@@ -22,18 +23,29 @@ Options:
 EOF
 }
 
+require_arg() {
+  if [[ "$2" -lt 2 ]]; then
+    echo "Option $1 requires a value" >&2
+    usage >&2
+    exit 2
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bin)
+      require_arg "$1" "$#"
       BIN="$2"
       CUSTOM_BIN=true
       shift 2
       ;;
     --warmup)
+      require_arg "$1" "$#"
       WARMUP_SECS="$2"
       shift 2
       ;;
     --sample)
+      require_arg "$1" "$#"
       SAMPLE_SECS="$2"
       shift 2
       ;;
@@ -49,6 +61,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ ! "$WARMUP_SECS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "--warmup must be a positive integer (got: ${WARMUP_SECS})" >&2
+  exit 2
+fi
+if [[ ! "$SAMPLE_SECS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "--sample must be a positive integer (got: ${SAMPLE_SECS})" >&2
+  exit 2
+fi
+
 if [[ "$CUSTOM_BIN" == false || ! -x "$BIN" ]]; then
   echo "Building release binary..." >&2
   cargo build --release -p alolite-desktop
@@ -57,18 +78,44 @@ fi
 CPU_MODEL=$(LC_ALL=C lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}' || echo "unknown")
 OS_INFO=$(uname -srm)
 COMMIT_SHA=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+START_SECS=$(date +%s)
 START_MS=$(date +%s%3N)
 
 LOG_FILE=$(mktemp /tmp/alolite-bench-XXXXXX.log)
 TIME_FILE=$(mktemp /tmp/alolite-bench-time-XXXXXX.log)
-trap 'rm -f "$LOG_FILE" "$TIME_FILE"' EXIT
+WRAPPER_PID=""
+APP_PID=""
+
+cleanup() {
+  if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
+    kill "$APP_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$WRAPPER_PID" && "$WRAPPER_PID" != "$APP_PID" ]] && kill -0 "$WRAPPER_PID" 2>/dev/null; then
+    kill "$WRAPPER_PID" 2>/dev/null || true
+  fi
+  rm -f "$LOG_FILE" "$TIME_FILE"
+}
+trap cleanup EXIT INT TERM
 
 if [[ -x /usr/bin/time ]]; then
-  /usr/bin/time -v -o "$TIME_FILE" "$BIN" >"$LOG_FILE" 2>&1 &
+  ALOLITE_BENCH=1 /usr/bin/time -v -o "$TIME_FILE" "$BIN" >"$LOG_FILE" 2>&1 &
+  WRAPPER_PID=$!
+  for _ in $(seq 1 40); do
+    CHILD_PID=$(pgrep -P "$WRAPPER_PID" 2>/dev/null | head -n1 || true)
+    if [[ -n "$CHILD_PID" ]]; then
+      APP_PID="$CHILD_PID"
+      break
+    fi
+    sleep 0.05
+  done
+  if [[ -z "$APP_PID" ]]; then
+    APP_PID="$WRAPPER_PID"
+  fi
 else
-  "$BIN" >"$LOG_FILE" 2>&1 &
+  ALOLITE_BENCH=1 "$BIN" >"$LOG_FILE" 2>&1 &
+  WRAPPER_PID=$!
+  APP_PID="$WRAPPER_PID"
 fi
-APP_PID=$!
 
 collect_tree_pids() {
   local root="$1"
@@ -92,8 +139,9 @@ sum_tree_cpu_ticks() {
   for p in $1; do
     if [[ -r "/proc/${p}/stat" ]]; then
       local ticks
-      ticks=$(awk '{print $14 + $15}' "/proc/${p}/stat" 2>/dev/null || echo 0)
-      total=$((total + ticks))
+      # Parse after the last ')' so process names containing spaces do not shift field indices.
+      ticks=$(awk -F')' '{split($NF, a, " "); print a[12] + a[13]}' "/proc/${p}/stat" 2>/dev/null || echo 0)
+      total=$((total + ${ticks:-0}))
     fi
   done
   echo "$total"
@@ -186,7 +234,7 @@ if kill -0 "$APP_PID" 2>/dev/null; then
   TREE_PSS_KB=$(sum_tree_smaps_kb "$TREE_PIDS" "Pss")
   kill "$APP_PID" 2>/dev/null || true
 fi
-wait "$APP_PID" 2>/dev/null || true
+wait "$WRAPPER_PID" 2>/dev/null || true
 
 END_MS=$(date +%s%3N)
 ELAPSED_MS=$((END_MS - START_MS))
@@ -197,19 +245,28 @@ if [[ -s "$TIME_FILE" ]]; then
   fi
 fi
 
-FIRST_UI_MS=$(awk -F'bench:first_ui_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
-if [[ -z "$FIRST_UI_MS" && -r "${HOME}/.local/share/alolite/logs/latest.log" ]]; then
-  FIRST_UI_MS=$(awk -F'bench:first_ui_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "${HOME}/.local/share/alolite/logs/latest.log" 2>/dev/null || true)
-fi
+extract_metric() {
+  local key="$1"
+  local val
+  val=$(awk -F"${key}=" 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
+  local latest_log="${HOME}/.local/share/alolite/logs/latest.log"
+  if [[ -z "$val" && -r "$latest_log" ]]; then
+    local mtime
+    mtime=$(stat -c %Y "$latest_log" 2>/dev/null || echo 0)
+    if [[ "$mtime" -ge "$START_SECS" ]]; then
+      val=$(awk -F"${key}=" 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$latest_log" 2>/dev/null || true)
+    fi
+  fi
+  echo "$val"
+}
 
-FIRST_MSGS_MS=$(awk -F'bench:first_messages_load_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
-if [[ -z "$FIRST_MSGS_MS" && -r "${HOME}/.local/share/alolite/logs/latest.log" ]]; then
-  FIRST_MSGS_MS=$(awk -F'bench:first_messages_load_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "${HOME}/.local/share/alolite/logs/latest.log" 2>/dev/null || true)
-fi
+FIRST_UI_MS=$(extract_metric "bench:first_ui_ms")
+FIRST_MSGS_MS=$(extract_metric "bench:first_messages_load_ms")
+FIRST_MSGS_EPOCH_MS=$(extract_metric "bench:first_messages_loaded_epoch_ms")
 
 TOTAL_MS="n/a"
-if [[ -n "$FIRST_UI_MS" && -n "$FIRST_MSGS_MS" ]]; then
-  TOTAL_MS=$((FIRST_UI_MS + FIRST_MSGS_MS))
+if [[ -n "$FIRST_MSGS_EPOCH_MS" && "$FIRST_MSGS_EPOCH_MS" -ge "$START_MS" ]]; then
+  TOTAL_MS=$((FIRST_MSGS_EPOCH_MS - START_MS))
 fi
 
 cat <<EOF

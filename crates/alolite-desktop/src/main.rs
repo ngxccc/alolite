@@ -177,11 +177,13 @@ fn main() -> anyhow::Result<()> {
         .setup(move |app| {
             #[cfg(feature = "tracy")]
             let _first_ui_span = tracing::info_span!("desktop.first_ui").entered();
-            logger::log_tag(
-                "bench",
-                logger::LogLevel::Warn,
-                &format!("bench:first_ui_ms={}", startup_instant.elapsed().as_millis()),
-            );
+            if std::env::var_os("ALOLITE_BENCH").is_some_and(|v| v == "1" || v == "true") {
+                logger::log_tag(
+                    "bench",
+                    logger::LogLevel::Info,
+                    &format!("bench:first_ui_ms={}", startup_instant.elapsed().as_millis()),
+                );
+            }
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {
                 Ok(ctrl) => Some(ctrl),
                 Err(err) => {

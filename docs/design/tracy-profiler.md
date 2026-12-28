@@ -39,3 +39,14 @@ tracy-csvexport /tmp/alolite.tracy > /tmp/alolite-tracy.csv
 cargo test -p alolite-desktop --features tracy tracy_prof::tests
 cargo check -p alolite-desktop --features tracy
 ```
+
+## Desktop Benchmark Script
+
+Use `scripts/bench-desktop.sh` on Linux to record cold-start, idle CPU%, and RSS/PSS metrics on release builds and emit a Markdown table:
+
+```bash
+./scripts/bench-desktop.sh --warmup 30 --sample 5
+./scripts/bench-desktop.sh --bin target/release/alolite-desktop --warmup 10 --sample 5
+```
+
+The script launches the binary with `ALOLITE_BENCH=1` so startup timing markers (`bench:first_ui_ms`, `bench:first_messages_load_ms`) are only logged during benchmark runs.

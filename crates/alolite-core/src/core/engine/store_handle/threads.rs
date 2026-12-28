@@ -54,17 +54,22 @@ impl StoreHandle {
         .await
         .unwrap_or_default();
         static LOGGED_FIRST_LOAD: std::sync::Once = std::sync::Once::new();
-        LOGGED_FIRST_LOAD.call_once(|| {
-            alolite_common::logger::log_tag(
-                "bench",
-                alolite_common::logger::LogLevel::Warn,
-                &format!(
-                    "bench:first_messages_load_ms={} threads={}",
-                    load_start.elapsed().as_millis(),
-                    threads.len()
-                ),
-            );
-        });
+        if !threads.is_empty()
+            && std::env::var_os("ALOLITE_BENCH").is_some_and(|v| v == "1" || v == "true")
+        {
+            LOGGED_FIRST_LOAD.call_once(|| {
+                alolite_common::logger::log_tag(
+                    "bench",
+                    alolite_common::logger::LogLevel::Info,
+                    &format!(
+                        "bench:first_messages_load_ms={} bench:first_messages_loaded_epoch_ms={} threads={}",
+                        load_start.elapsed().as_millis(),
+                        alolite_common::clock::now_ms(),
+                        threads.len()
+                    ),
+                );
+            });
+        }
         threads
     }
 
