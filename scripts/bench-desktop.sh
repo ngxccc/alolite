@@ -112,7 +112,21 @@ sum_tree_rss_kb() {
   echo "$total"
 }
 
+sum_tree_hwm_kb() {
+  local total=0
+  local p
+  for p in $1; do
+    if [[ -r "/proc/${p}/status" ]]; then
+      local hwm
+      hwm=$(awk '/^VmHWM:/ {print $2}' "/proc/${p}/status" 2>/dev/null || echo 0)
+      total=$((total + ${hwm:-0}))
+    fi
+  done
+  echo "$total"
+}
+
 PEAK_RSS_KB=""
+PEAK_TREE_RSS_KB=""
 IDLE_CPU="n/a"
 IDLE_CPU_NORM="n/a"
 IDLE_CPU_MS="n/a"
@@ -144,6 +158,7 @@ if kill -0 "$APP_PID" 2>/dev/null; then
   if [[ -r "/proc/${APP_PID}/status" ]]; then
     PEAK_RSS_KB=$(awk '/^VmHWM:/ {print $2}' "/proc/${APP_PID}/status")
   fi
+  PEAK_TREE_RSS_KB=$(sum_tree_hwm_kb "$TREE_PIDS")
   kill "$APP_PID" 2>/dev/null || true
 fi
 wait "$APP_PID" 2>/dev/null || true
@@ -172,7 +187,7 @@ cat <<EOF
 | Warmup | ${WARMUP_SECS}s |
 | Sample window | ${SAMPLE_SECS}s (${TREE_COUNT} procs) |
 | Elapsed | ${ELAPSED_MS} ms |
-| Peak RSS (main) | ${PEAK_RSS_KB:-n/a} KB |
+| Peak RSS (tree total) | ${PEAK_TREE_RSS_KB:-n/a} KB (main: ${PEAK_RSS_KB:-n/a} KB) |
 | Idle CPU (tree delta) | ${IDLE_CPU_NORM}% of total (${IDLE_CPU}% 1-core, ${IDLE_CPU_MS} ms) |
 | Idle RSS (tree total) | ${IDLE_RSS_KB} KB |
 | Time to first UI | ${FIRST_UI_MS:-n/a} ms |
