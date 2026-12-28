@@ -313,7 +313,7 @@ impl CoreEngine {
         s: &Session,
         expected_uin: &str,
         expected_epoch: u64,
-        effects: SyncControlEffects,
+        mut effects: SyncControlEffects,
     ) -> bool {
         if !self
             .store
@@ -335,7 +335,7 @@ impl CoreEngine {
             self.apply_hidden_chat_controls(
                 expected_uin,
                 expected_epoch,
-                effects.hidden_chat_events,
+                std::mem::take(&mut effects.hidden_chat_events),
             )
             .await;
             if !self
@@ -345,19 +345,88 @@ impl CoreEngine {
                 return false;
             }
         }
-        if let Some(aliases) = effects.aliases {
+        if let Some(aliases) = effects.aliases.take() {
             self.replace_contact_aliases(aliases.clone());
             self.emit(CoreEvent::ContactAliasesSynced(aliases));
         }
-        if let Some(pinned) = effects.pinned {
+        self.apply_pinned_control_effects(s, expected_uin, expected_epoch, &mut effects)
+            .await;
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return false;
+        }
+        if effects.sync_archived_snapshot {
+            self.sync_archived_conversations(s, expected_uin, expected_epoch)
+                .await;
+        } else if !effects.archived_chat_events.is_empty() {
+            self.handle_archived_chat_controls(
+                s,
+                expected_uin,
+                expected_epoch,
+                std::mem::take(&mut effects.archived_chat_events),
+            )
+            .await;
+        }
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return false;
+        }
+        self.apply_mute_control_effects(expected_uin, expected_epoch, &mut effects)
+            .await;
+        for sync_ev in effects.sync_controls {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+            self.handle_sync_control_event(s, sync_ev).await;
+        }
+        if effects.sync_aliases_from_server {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+            self.sync_contact_aliases_from_server(s, expected_uin, expected_epoch, 4)
+                .await;
+        }
+        if effects.sync_labels_from_server {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+            self.sync_conversation_labels_for_session(s, expected_uin, expected_epoch)
+                .await;
+        }
+        self.store
+            .matches_account_epoch(expected_uin, expected_epoch)
+    }
+
+    async fn apply_pinned_control_effects(
+        &self,
+        s: &Session,
+        expected_uin: &str,
+        expected_epoch: u64,
+        effects: &mut SyncControlEffects,
+    ) {
+        if let Some(pinned) = effects.pinned.take() {
             self.apply_pinned_snapshot(expected_uin, expected_epoch, pinned)
                 .await;
         } else if effects.sync_pinned_snapshot {
             self.sync_pinned_conversations(s, expected_uin, expected_epoch)
                 .await;
         } else if !effects.pinned_events.is_empty() {
+            let pinned_events = std::mem::take(&mut effects.pinned_events);
             let mut stale_pin_keys: Vec<(String, OutboxOp, i64)> = Vec::new();
-            for ev in &effects.pinned_events {
+            for ev in &pinned_events {
                 let ts_ms = normalize_ts_ms(ev.ts);
                 if ts_ms > 0 {
                     for item in &ev.items {
@@ -381,34 +450,18 @@ impl CoreEngine {
                     );
                 }
             }
-            self.apply_pinned_controls(expected_uin, expected_epoch, effects.pinned_events)
+            self.apply_pinned_controls(expected_uin, expected_epoch, pinned_events)
                 .await;
         }
-        if !self
-            .store
-            .matches_account_epoch(expected_uin, expected_epoch)
-        {
-            return false;
-        }
-        if effects.sync_archived_snapshot {
-            self.sync_archived_conversations(s, expected_uin, expected_epoch)
-                .await;
-        } else if !effects.archived_chat_events.is_empty() {
-            self.handle_archived_chat_controls(
-                s,
-                expected_uin,
-                expected_epoch,
-                effects.archived_chat_events,
-            )
-            .await;
-        }
-        if !self
-            .store
-            .matches_account_epoch(expected_uin, expected_epoch)
-        {
-            return false;
-        }
-        if let Some(mutes) = effects.mutes {
+    }
+
+    async fn apply_mute_control_effects(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        effects: &mut SyncControlEffects,
+    ) {
+        if let Some(mutes) = effects.mutes.take() {
             let normalized = self.sync_mute_snapshot_into_settings(mutes);
             self.emit(CoreEvent::MuteSnapshotSynced(normalized));
         }
@@ -431,8 +484,7 @@ impl CoreEngine {
             }
         }
         if !effects.mute_events.is_empty() {
-            let normalized_events: Vec<_> = effects
-                .mute_events
+            let normalized_events: Vec<_> = std::mem::take(&mut effects.mute_events)
                 .into_iter()
                 .map(|mut ev| {
                     ev.thread_id = self.canonical_thread_id(&ev.thread_id, ev.is_group);
@@ -477,36 +529,5 @@ impl CoreEngine {
             }
             self.emit(CoreEvent::MuteEventsReceived(normalized_events));
         }
-        for sync_ev in effects.sync_controls {
-            if !self
-                .store
-                .matches_account_epoch(expected_uin, expected_epoch)
-            {
-                return false;
-            }
-            self.handle_sync_control_event(s, sync_ev).await;
-        }
-        if effects.sync_aliases_from_server {
-            if !self
-                .store
-                .matches_account_epoch(expected_uin, expected_epoch)
-            {
-                return false;
-            }
-            self.sync_contact_aliases_from_server(s, expected_uin, expected_epoch, 4)
-                .await;
-        }
-        if effects.sync_labels_from_server {
-            if !self
-                .store
-                .matches_account_epoch(expected_uin, expected_epoch)
-            {
-                return false;
-            }
-            self.sync_conversation_labels_for_session(s, expected_uin, expected_epoch)
-                .await;
-        }
-        self.store
-            .matches_account_epoch(expected_uin, expected_epoch)
     }
 }

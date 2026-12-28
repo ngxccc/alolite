@@ -237,6 +237,132 @@ pub fn import_zl_zip_backup_with_keyring(
     let temp_dir = PrivateTempDir::new(&opts.uid)?;
     let cas = CasDiskCache::new(&opts.media_cas_dir);
 
+    let (staged, media_index, media_restored) =
+        stage_zl_zip_archive(dec_reader, temp_dir.path(), &cas, opts)?;
+
+    let Some(dump_format) = staged.select_format() else {
+        return Ok(ZlZipImportReport {
+            threads_imported: 0,
+            messages_imported: 0,
+            messages_skipped_existing: 0,
+            media_restored,
+            media_linked: 0,
+            sources_read: vec![archive_label(archive_path)],
+        });
+    };
+
+    let conv_path = match dump_format {
+        ZlZipDumpFormat::V0Zb => staged.conv_zb.as_ref().map(|(p, _)| p.as_path()),
+        ZlZipDumpFormat::V4Zdb => staged.conv_zdb.as_ref().map(|(p, _)| p.as_path()),
+    };
+    let msg_path = match dump_format {
+        ZlZipDumpFormat::V0Zb => staged.msg_zb.as_ref().map(|(p, _)| p.as_path()),
+        ZlZipDumpFormat::V4Zdb => staged.msg_zdb.as_ref().map(|(p, _)| p.as_path()),
+    };
+
+    let mut conversations: HashMap<String, ZlZipConversationRecord> = HashMap::new();
+    if let Some(path) = conv_path {
+        let reader = BufReader::new(File::open(path)?);
+        for line in reader.lines() {
+            let line = line?;
+            if let Some(conv) = parse_zconversation_line(&line) {
+                if is_group_allowed(
+                    &conv.user_id,
+                    conv.is_group,
+                    opts.allowed_group_ids.as_ref(),
+                ) {
+                    conversations.insert(conv.user_id.clone(), conv);
+                }
+            }
+        }
+    }
+
+    let mut raw_messages = Vec::new();
+    if let Some(path) = msg_path {
+        let reader = BufReader::new(File::open(path)?);
+        for line in reader.lines() {
+            let line = line?;
+            if let Some(rec) = parse_zmessage_line(&line, dump_format, &opts.dkey) {
+                raw_messages.push(rec);
+            }
+        }
+    }
+    let deduped = deduplicate_message_records(raw_messages);
+
+    let (grouped, media_linked) =
+        group_zl_zip_messages(deduped, &conversations, &media_index, &cas, opts);
+
+    let mut dst = MessageStore::open_with_keyring(dst_db_path, key_store)
+        .map_err(|err| ZlZipError::DatabaseImport(err.to_string()))?;
+
+    let existing_names: HashMap<String, String> = dst
+        .all_threads()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| (t.thread_id, t.name))
+        .collect();
+
+    let (threads_imported, messages_imported, messages_skipped_existing) = dst
+        .with_immediate_tx(|store| {
+            let mut thread_ids: HashSet<String> = conversations.keys().cloned().collect();
+            thread_ids.extend(grouped.keys().cloned());
+
+            let mut t_count = 0usize;
+            let mut m_inserted = 0usize;
+            let mut m_skipped = 0usize;
+
+            for tid in thread_ids {
+                let conv = conversations.get(&tid);
+                let msgs = grouped.get(&tid);
+                let last_ts = msgs
+                    .and_then(|list| list.iter().map(|m| m.ts).max())
+                    .unwrap_or(0);
+                let is_group = tid.starts_with('g') || conv.is_some_and(|c| c.is_group);
+                let name = existing_names
+                    .get(&tid)
+                    .filter(|n| !n.is_empty() && !n.starts_with("Người dùng "))
+                    .cloned()
+                    .or_else(|| conv.and_then(|c| c.display_name.clone()))
+                    .unwrap_or_else(|| format!("Người dùng {tid}"));
+
+                store.upsert_thread(&StoredThread {
+                    thread_id: tid.clone(),
+                    name,
+                    is_group,
+                    last_ts,
+                })?;
+                t_count += 1;
+
+                if let Some(list) = msgs {
+                    for sm in list {
+                        if store.insert_message_if_absent(sm)? {
+                            m_inserted += 1;
+                        } else {
+                            m_skipped += 1;
+                        }
+                    }
+                }
+            }
+            Ok((t_count, m_inserted, m_skipped))
+        })
+        .map_err(|err| ZlZipError::DatabaseImport(err.to_string()))?;
+
+    Ok(ZlZipImportReport {
+        threads_imported,
+        messages_imported,
+        messages_skipped_existing,
+        media_restored,
+        media_linked,
+        sources_read: vec![archive_label(archive_path)],
+    })
+}
+
+fn stage_zl_zip_archive<R: Read>(
+    dec_reader: R,
+    temp_dir: &Path,
+    cas: &CasDiskCache,
+    opts: &ZlZipImportOptions,
+) -> Result<(StagedDumps, RestoredMediaIndex, usize), ZlZipError> {
     let mut staged = StagedDumps::default();
     let mut media_index = RestoredMediaIndex::default();
     let mut media_restored: usize = 0;
@@ -271,7 +397,7 @@ pub fn import_zl_zip_backup_with_keyring(
                     ZlZipDumpFormat::V4Zdb => "zmessage.zdb",
                 };
                 let (path, size) =
-                    stage_bounded_file(temp_dir.path(), name, entry_reader, MAX_DB_DUMP_BYTES)?;
+                    stage_bounded_file(temp_dir, name, entry_reader, MAX_DB_DUMP_BYTES)?;
                 match format {
                     ZlZipDumpFormat::V0Zb => staged.msg_zb = Some((path, size)),
                     ZlZipDumpFormat::V4Zdb => staged.msg_zdb = Some((path, size)),
@@ -283,7 +409,7 @@ pub fn import_zl_zip_backup_with_keyring(
                     ZlZipDumpFormat::V4Zdb => "zconversation.zdb",
                 };
                 let (path, size) =
-                    stage_bounded_file(temp_dir.path(), name, entry_reader, MAX_DB_DUMP_BYTES)?;
+                    stage_bounded_file(temp_dir, name, entry_reader, MAX_DB_DUMP_BYTES)?;
                 match format {
                     ZlZipDumpFormat::V0Zb => staged.conv_zb = Some((path, size)),
                     ZlZipDumpFormat::V4Zdb => staged.conv_zdb = Some((path, size)),
@@ -346,56 +472,16 @@ pub fn import_zl_zip_backup_with_keyring(
             found: first_other_uid,
         });
     }
+    Ok((staged, media_index, media_restored))
+}
 
-    let Some(dump_format) = staged.select_format() else {
-        return Ok(ZlZipImportReport {
-            threads_imported: 0,
-            messages_imported: 0,
-            messages_skipped_existing: 0,
-            media_restored,
-            media_linked: 0,
-            sources_read: vec![archive_label(archive_path)],
-        });
-    };
-
-    let conv_path = match dump_format {
-        ZlZipDumpFormat::V0Zb => staged.conv_zb.as_ref().map(|(p, _)| p.as_path()),
-        ZlZipDumpFormat::V4Zdb => staged.conv_zdb.as_ref().map(|(p, _)| p.as_path()),
-    };
-    let msg_path = match dump_format {
-        ZlZipDumpFormat::V0Zb => staged.msg_zb.as_ref().map(|(p, _)| p.as_path()),
-        ZlZipDumpFormat::V4Zdb => staged.msg_zdb.as_ref().map(|(p, _)| p.as_path()),
-    };
-
-    let mut conversations: HashMap<String, ZlZipConversationRecord> = HashMap::new();
-    if let Some(path) = conv_path {
-        let reader = BufReader::new(File::open(path)?);
-        for line in reader.lines() {
-            let line = line?;
-            if let Some(conv) = parse_zconversation_line(&line) {
-                if is_group_allowed(
-                    &conv.user_id,
-                    conv.is_group,
-                    opts.allowed_group_ids.as_ref(),
-                ) {
-                    conversations.insert(conv.user_id.clone(), conv);
-                }
-            }
-        }
-    }
-
-    let mut raw_messages = Vec::new();
-    if let Some(path) = msg_path {
-        let reader = BufReader::new(File::open(path)?);
-        for line in reader.lines() {
-            let line = line?;
-            if let Some(rec) = parse_zmessage_line(&line, dump_format, &opts.dkey) {
-                raw_messages.push(rec);
-            }
-        }
-    }
-    let deduped = deduplicate_message_records(raw_messages);
-
+fn group_zl_zip_messages(
+    deduped: Vec<ZlZipMessageRecord>,
+    conversations: &HashMap<String, ZlZipConversationRecord>,
+    media_index: &RestoredMediaIndex,
+    cas: &CasDiskCache,
+    opts: &ZlZipImportOptions,
+) -> (BTreeMap<String, Vec<StoredMessage>>, usize) {
     let mut grouped: BTreeMap<String, Vec<StoredMessage>> = BTreeMap::new();
     let mut media_linked: usize = 0;
 
@@ -480,70 +566,7 @@ pub fn import_zl_zip_backup_with_keyring(
                 is_recalled: false,
             });
     }
-
-    let mut dst = MessageStore::open_with_keyring(dst_db_path, key_store)
-        .map_err(|err| ZlZipError::DatabaseImport(err.to_string()))?;
-
-    let existing_names: HashMap<String, String> = dst
-        .all_threads()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|t| (t.thread_id, t.name))
-        .collect();
-
-    let (threads_imported, messages_imported, messages_skipped_existing) = dst
-        .with_immediate_tx(|store| {
-            let mut thread_ids: HashSet<String> = conversations.keys().cloned().collect();
-            thread_ids.extend(grouped.keys().cloned());
-
-            let mut t_count = 0usize;
-            let mut m_inserted = 0usize;
-            let mut m_skipped = 0usize;
-
-            for tid in thread_ids {
-                let conv = conversations.get(&tid);
-                let msgs = grouped.get(&tid);
-                let last_ts = msgs
-                    .and_then(|list| list.iter().map(|m| m.ts).max())
-                    .unwrap_or(0);
-                let is_group = tid.starts_with('g') || conv.is_some_and(|c| c.is_group);
-                let name = existing_names
-                    .get(&tid)
-                    .filter(|n| !n.is_empty() && !n.starts_with("Người dùng "))
-                    .cloned()
-                    .or_else(|| conv.and_then(|c| c.display_name.clone()))
-                    .unwrap_or_else(|| format!("Người dùng {tid}"));
-
-                store.upsert_thread(&StoredThread {
-                    thread_id: tid.clone(),
-                    name,
-                    is_group,
-                    last_ts,
-                })?;
-                t_count += 1;
-
-                if let Some(list) = msgs {
-                    for sm in list {
-                        if store.insert_message_if_absent(sm)? {
-                            m_inserted += 1;
-                        } else {
-                            m_skipped += 1;
-                        }
-                    }
-                }
-            }
-            Ok((t_count, m_inserted, m_skipped))
-        })
-        .map_err(|err| ZlZipError::DatabaseImport(err.to_string()))?;
-
-    Ok(ZlZipImportReport {
-        threads_imported,
-        messages_imported,
-        messages_skipped_existing,
-        media_restored,
-        media_linked,
-        sources_read: vec![archive_label(archive_path)],
-    })
+    (grouped, media_linked)
 }
 
 fn is_group_allowed(thread_id: &str, is_group: bool, allowed: Option<&HashSet<String>>) -> bool {

@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use super::lifecycle::{wait_cancelled, AtomicFlagGuard};
 use super::sync_pipeline::{MessageSyncPipeline, SessionSyncTransport, SyncRefreshContext};
+mod accounts;
+
 use super::CoreEngine;
 use crate::core::events::{CoreEvent, CoreImageData};
 use alolite_common::clock::unix_now;
@@ -11,29 +13,25 @@ use alolite_protocol::auth::{login, qr};
 use alolite_protocol::messaging::polling::PollState;
 use alolite_protocol::session::{Session, SessionStatus};
 use alolite_protocol::wire::WireData;
-use alolite_services::account_manager::{
-    delete_saved_account as svc_delete_saved_account,
-    list_saved_accounts as svc_list_saved_accounts, save_current_account_snapshot,
-    switch_to_account, AccountProfile,
-};
+use alolite_services::account_manager::save_current_account_snapshot;
 
 const ACCOUNT_TEARDOWN_DRAIN_TIMEOUT: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TeardownKind {
+pub(super) enum TeardownKind {
     Logout,
     SwitchAccount,
     WipeLocalData,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LegacyCleanupMode {
+pub(super) enum LegacyCleanupMode {
     ThreadsCacheOnly,
     LegacyDbAndCache,
     AllWithSession,
 }
 
-fn cleanup_legacy_artifacts_blocking(paths: &AppPaths, mode: LegacyCleanupMode) {
+pub(super) fn cleanup_legacy_artifacts_blocking(paths: &AppPaths, mode: LegacyCleanupMode) {
     #[allow(
         clippy::let_underscore_must_use,
         reason = "best-effort cleanup of legacy account artifacts"
@@ -52,7 +50,7 @@ fn cleanup_legacy_artifacts_blocking(paths: &AppPaths, mode: LegacyCleanupMode) 
     }
 }
 
-fn cleanup_all_app_data_blocking(paths: &AppPaths) {
+pub(super) fn cleanup_all_app_data_blocking(paths: &AppPaths) {
     cleanup_legacy_artifacts_blocking(paths, LegacyCleanupMode::AllWithSession);
     #[allow(
         clippy::let_underscore_must_use,
@@ -429,7 +427,7 @@ impl CoreEngine {
         }
     }
 
-    async fn cleanup_legacy_artifacts(&self, mode: LegacyCleanupMode) {
+    pub(super) async fn cleanup_legacy_artifacts(&self, mode: LegacyCleanupMode) {
         let paths = self.paths.clone();
         if let Err(err) = tokio::task::spawn_blocking(move || {
             cleanup_legacy_artifacts_blocking(&paths, mode);
@@ -443,7 +441,7 @@ impl CoreEngine {
         }
     }
 
-    async fn teardown_account_state(&self, kind: TeardownKind) -> u64 {
+    pub(super) async fn teardown_account_state(&self, kind: TeardownKind) -> u64 {
         if kind != TeardownKind::WipeLocalData {
             self.abort_qr_task().await;
             self.set_session_verified(false);
@@ -706,38 +704,12 @@ impl CoreEngine {
                                 break;
                             }
                             Err(e) => {
-                                if let Some(qr::QrConfirmError::Rejected(msg)) =
-                                    e.downcast_ref::<qr::QrConfirmError>()
-                                {
-                                    if reject_reloads < MAX_QR_REJECT_RELOADS {
-                                        reject_reloads += 1;
-                                        engine.emit(CoreEvent::StatusUpdate(
-                                            "Bạn đã từ chối đăng nhập — đang tạo mã QR mới…".into(),
-                                        ));
-                                        continue;
-                                    }
-                                    engine.emit(CoreEvent::QrExpired {
-                                        message: if msg.is_empty() {
-                                            "Bạn đã từ chối đăng nhập".into()
-                                        } else {
-                                            msg.clone()
-                                        },
-                                        reason: crate::core::events::AuthFailureReason::Rejected,
-                                    });
-                                } else {
-                                    let raw = e.to_string();
-                                    let reason =
-                                        match crate::core::events::AuthFailureReason::classify(&raw)
-                                        {
-                                            crate::core::events::AuthFailureReason::Unknown => {
-                                                crate::core::events::AuthFailureReason::Expired
-                                            }
-                                            classified => classified,
-                                        };
-                                    engine.emit(CoreEvent::QrExpired {
-                                        message: format!("Xác nhận trên điện thoại thất bại: {e}"),
-                                        reason,
-                                    });
+                                if engine.handle_qr_confirm_error(
+                                    e,
+                                    &mut reject_reloads,
+                                    MAX_QR_REJECT_RELOADS,
+                                ) {
+                                    continue;
                                 }
                                 break;
                             }
@@ -752,6 +724,44 @@ impl CoreEngine {
         });
         let mut guard = self.current_qr_task.lock().await;
         *guard = Some(handle);
+    }
+
+    fn handle_qr_confirm_error(
+        &self,
+        e: anyhow::Error,
+        reject_reloads: &mut u32,
+        max_reject_reloads: u32,
+    ) -> bool {
+        if let Some(qr::QrConfirmError::Rejected(msg)) = e.downcast_ref::<qr::QrConfirmError>() {
+            if *reject_reloads < max_reject_reloads {
+                *reject_reloads += 1;
+                self.emit(CoreEvent::StatusUpdate(
+                    "Bạn đã từ chối đăng nhập — đang tạo mã QR mới…".into(),
+                ));
+                return true;
+            }
+            self.emit(CoreEvent::QrExpired {
+                message: if msg.is_empty() {
+                    "Bạn đã từ chối đăng nhập".into()
+                } else {
+                    msg.clone()
+                },
+                reason: crate::core::events::AuthFailureReason::Rejected,
+            });
+        } else {
+            let raw = e.to_string();
+            let reason = match crate::core::events::AuthFailureReason::classify(&raw) {
+                crate::core::events::AuthFailureReason::Unknown => {
+                    crate::core::events::AuthFailureReason::Expired
+                }
+                classified => classified,
+            };
+            self.emit(CoreEvent::QrExpired {
+                message: format!("Xác nhận trên điện thoại thất bại: {e}"),
+                reason,
+            });
+        }
+        false
     }
 
     pub async fn login_password(
@@ -828,7 +838,7 @@ impl CoreEngine {
         }
     }
 
-    async fn finish_authenticated_bootstrap(self: &Arc<Self>, s: Session) {
+    pub(super) async fn finish_authenticated_bootstrap(self: &Arc<Self>, s: Session) {
         if !s.has_live_credentials() {
             self.emit(CoreEvent::LoginFailed(
                 "Đăng nhập thất bại: Không nhận được thông tin phiên từ máy chủ Zalo.".into(),
@@ -953,285 +963,5 @@ impl CoreEngine {
                 }
             });
         }
-    }
-
-    pub async fn logout(&self) {
-        let cur_uin = {
-            let s = self.lock_session();
-            s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
-        };
-        let logout_epoch = self.teardown_account_state(TeardownKind::Logout).await;
-        if !cur_uin.is_empty() {
-            self.save_account_snapshot_async(cur_uin, "auth").await;
-        }
-        if !self.store.matches_account_epoch("", logout_epoch) {
-            return;
-        }
-        self.cleanup_legacy_artifacts(LegacyCleanupMode::AllWithSession)
-            .await;
-        if !self.store.matches_account_epoch("", logout_epoch) {
-            return;
-        }
-        let logout_snap = {
-            let mut s = self.lock_session();
-            s.logout();
-            s.clone()
-        };
-        self.persist_device_identity_snapshot(logout_snap, "save device identity on logout")
-            .await;
-        if !self.store.matches_account_epoch("", logout_epoch) {
-            return;
-        }
-        self.emit(CoreEvent::LoggedOut);
-    }
-
-    pub async fn switch_account(self: &Arc<Self>, target_uin: &str) {
-        let valid_target = match alolite_common::data_dir::validate_account_id(target_uin) {
-            Ok(id) => id,
-            Err(e) => {
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Lỗi chuyển tài khoản: {e}"
-                )));
-                return;
-            }
-        };
-        let target_session_path = self.paths.account_session_file(valid_target);
-        let exists = tokio::task::spawn_blocking(move || target_session_path.exists())
-            .await
-            .unwrap_or(false);
-        if !exists {
-            self.emit(CoreEvent::StatusUpdate(format!(
-                "Lỗi chuyển tài khoản: Không tìm thấy dữ liệu phiên của tài khoản {valid_target}"
-            )));
-            return;
-        }
-        self.teardown_account_state(TeardownKind::SwitchAccount)
-            .await;
-
-        let cur_uin = {
-            let s = self.lock_session();
-            s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
-        };
-        let paths = self.paths.clone();
-        let target_owned = valid_target.to_string();
-        let switch_res =
-            tokio::task::spawn_blocking(move || switch_to_account(&paths, &cur_uin, &target_owned))
-                .await;
-        match switch_res {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Lỗi chuyển tài khoản: {e}"
-                )));
-                return;
-            }
-            Err(e) => {
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Lỗi chuyển tài khoản: {e}"
-                )));
-                return;
-            }
-        }
-
-        let load_snap = self.session_snapshot();
-        let session_path = self.paths.session_file();
-        let load_res = tokio::task::spawn_blocking(move || {
-            let mut s = load_snap;
-            let res = s.load_from_file(session_path);
-            (s, res)
-        })
-        .await;
-        let (loaded, uin, name, avatar) = match load_res {
-            Ok((s_loaded, Ok(()))) => {
-                let uin = s_loaded
-                    .login
-                    .as_ref()
-                    .map(|l| l.uin.clone())
-                    .unwrap_or_default();
-                let name = s_loaded
-                    .login
-                    .as_ref()
-                    .map(|l| l.display_name.clone())
-                    .unwrap_or_default();
-                let ava = s_loaded
-                    .login
-                    .as_ref()
-                    .and_then(|l| (!l.avatar.is_empty()).then(|| l.avatar.clone()));
-                {
-                    let mut s = self.lock_session();
-                    *s = s_loaded;
-                }
-                (true, uin, name, ava)
-            }
-            Ok((_, Err(err))) => {
-                alolite_common::logger::log_error(
-                    "auth",
-                    &format!("switch_account load_from_file: {err}"),
-                );
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Không thể giải mã phiên tài khoản từ OS Keyring: {err}"
-                )));
-                (false, String::new(), String::new(), None)
-            }
-            Err(err) => {
-                alolite_common::logger::log_error("auth", &format!("switch_account join: {err}"));
-                self.emit(CoreEvent::StatusUpdate(format!(
-                    "Không thể nạp phiên tài khoản: {err}"
-                )));
-                (false, String::new(), String::new(), None)
-            }
-        };
-        if loaded && !uin.is_empty() {
-            self.switch_account_settings(&uin);
-            let switch_epoch = self.store.switch_account(&uin);
-            let snapshot = self.session_snapshot();
-            let verified =
-                snapshot.has_live_credentials() && snapshot.session_status().await.is_valid();
-            if !self.store.matches_account_epoch(&uin, switch_epoch) {
-                return;
-            }
-            self.set_session_verified(verified);
-            let (threads, saved_ps) = self.store.hydrate_account_threads(&uin, 50).await;
-            if !self.store.matches_account_epoch(&uin, switch_epoch) {
-                return;
-            }
-            {
-                let mut ps = self.poll_state.lock().await;
-                *ps = saved_ps.unwrap_or_default();
-            }
-            self.set_known_threads_from_threads(&threads);
-            let sync_uin = uin.clone();
-            self.emit(CoreEvent::AccountSwitched {
-                uin,
-                name,
-                avatar,
-                threads,
-                contact_aliases: self.contact_aliases_snapshot(),
-            });
-            let hydrated_qm = self
-                .hydrate_quick_messages_local(&sync_uin, switch_epoch)
-                .await;
-            if self.store.matches_account_epoch(&sync_uin, switch_epoch) {
-                self.emit(CoreEvent::QuickMessagesSynced(hydrated_qm));
-            }
-            if verified {
-                let engine = Arc::clone(self);
-                let mut account_rx = self.lifecycle.account_rx();
-                self.lifecycle.spawn_account(async move {
-                    tokio::select! {
-                        _ = wait_cancelled(&mut account_rx) => {}
-                        _ = engine.refresh_threads(false) => {}
-                    }
-                    tokio::select! {
-                        _ = wait_cancelled(&mut account_rx) => {}
-                        _ = engine.sync_conversation_labels_for_session(
-                            &snapshot,
-                            &sync_uin,
-                            switch_epoch,
-                        ) => {}
-                    }
-                    tokio::select! {
-                        _ = wait_cancelled(&mut account_rx) => {}
-                        _ = engine.sync_quick_messages_for_session(
-                            &snapshot,
-                            &sync_uin,
-                            switch_epoch,
-                        ) => {}
-                    }
-                });
-            }
-        }
-    }
-
-    pub async fn wipe_local_data(&self) {
-        self.teardown_account_state(TeardownKind::WipeLocalData)
-            .await;
-        self.store.wipe_local_data().await;
-        self.rendered_media.clear();
-        let paths = self.paths.clone();
-        let cas_cache = Arc::clone(self.media_pipeline.cache());
-        if let Err(err) = tokio::task::spawn_blocking(move || {
-            cleanup_legacy_artifacts_blocking(&paths, LegacyCleanupMode::LegacyDbAndCache);
-            cas_cache.clear();
-        })
-        .await
-        {
-            alolite_common::logger::log_error(
-                "auth",
-                &format!("wipe_local_data cleanup join: {err}"),
-            );
-        }
-        self.emit(CoreEvent::LocalDataWiped);
-    }
-
-    pub async fn reset_app_data(&self) {
-        self.teardown_account_state(TeardownKind::Logout).await;
-        self.store.reset_all_data().await;
-        self.rendered_media.clear();
-        {
-            let mut s = self.lock_session();
-            s.logout();
-            s.known_uids.clear();
-            s.domains = Default::default();
-        }
-        let paths = self.paths.clone();
-        let cas_cache = Arc::clone(self.media_pipeline.cache());
-        if let Err(err) = tokio::task::spawn_blocking(move || {
-            cleanup_all_app_data_blocking(&paths);
-            cas_cache.clear();
-        })
-        .await
-        {
-            alolite_common::logger::log_error(
-                "auth",
-                &format!("reset_app_data cleanup join: {err}"),
-            );
-        }
-        self.switch_account_settings("");
-        self.emit(CoreEvent::AppDataReset);
-    }
-
-    pub async fn add_new_account(self: &Arc<Self>) {
-        self.logout().await;
-        self.request_qr().await;
-    }
-
-    pub async fn list_saved_accounts(&self) -> Vec<AccountProfile> {
-        let cur_uin = {
-            let s = self.lock_session();
-            s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default()
-        };
-        let paths = self.paths.clone();
-        tokio::task::spawn_blocking(move || svc_list_saved_accounts(&paths, &cur_uin))
-            .await
-            .unwrap_or_default()
-    }
-
-    pub async fn delete_saved_account(&self, uin: &str) -> anyhow::Result<()> {
-        let valid_uin = alolite_common::data_dir::validate_account_id(uin)?.to_string();
-        let is_active = {
-            let s = self.lock_session();
-            let sess_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
-            sess_uin == valid_uin || self.store.active_uin() == valid_uin
-        };
-        if is_active {
-            self.teardown_account_state(TeardownKind::Logout).await;
-            {
-                let mut s = self.lock_session();
-                s.logout();
-            }
-        }
-        let store = self.store.clone();
-        let paths = self.paths.clone();
-        let res = tokio::task::spawn_blocking(move || {
-            store.invalidate_pool_for_uin_blocking(&valid_uin);
-            svc_delete_saved_account(&paths, &valid_uin)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("delete saved account task failed: {e}"))?;
-        if is_active && res.is_ok() {
-            self.emit(CoreEvent::LoggedOut);
-        }
-        res
     }
 }

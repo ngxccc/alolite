@@ -324,7 +324,10 @@ export function checkLoggingHygiene(repoRoot: string): ArchitectureViolation[] {
         rel.startsWith("crates/alolite-common/src/logger/") ||
         rel === "crates/alolite-core/src/common/logger.rs";
       const allowRawPrint = isLogger;
-      const allowDevMode = isLogger || rel === "crates/alolite-core/src/core/engine/maintenance.rs";
+      const allowDevMode =
+        isLogger ||
+        rel === "crates/alolite-core/src/core/engine/maintenance.rs" ||
+        rel.startsWith("crates/alolite-core/src/core/engine/maintenance/");
       const allowRawForDump =
         isLogger ||
         rel === "crates/alolite-protocol/src/session/transport.rs" ||
