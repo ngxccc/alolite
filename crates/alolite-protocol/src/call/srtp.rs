@@ -210,6 +210,31 @@ impl SrtpContext {
         self.rx_roc.update(seq, roc);
         Ok(rtp)
     }
+
+    /// Decrypts (or symmetrically encrypts) the group-call SFU `srtpNoSeq` profile.
+    ///
+    /// The RTP header (`seq`, `ssrc`) remains plaintext, the SRTP packet index is always `0`
+    /// (`roc = 0, seq = 0`), and no authentication tag is appended.
+    pub fn unprotect_rtp_no_seq(&self, srtp: &[u8]) -> Result<Vec<u8>> {
+        if srtp.len() < RTP_MIN_HEADER_LEN {
+            bail!("SRTP srtpNoSeq packet too short: {} bytes", srtp.len());
+        }
+        let hdr_len = rtp_header_len(srtp)?;
+        if hdr_len >= srtp.len() {
+            bail!("SRTP srtpNoSeq packet has empty payload");
+        }
+        let ssrc = u32::from_be_bytes([srtp[8], srtp[9], srtp[10], srtp[11]]);
+        let mut rtp = srtp.to_vec();
+        apply_aes_cm(
+            &self.session_enc_key,
+            &self.session_salt,
+            ssrc,
+            0,
+            0,
+            &mut rtp[hdr_len..],
+        );
+        Ok(rtp)
+    }
 }
 
 fn derive_session_key<const N: usize>(
@@ -411,5 +436,20 @@ mod tests {
         let (seq, payload) = extract_rtp_payload(&pkt).unwrap();
         assert_eq!(seq, 42);
         assert_eq!(payload, b"opus");
+    }
+
+    #[test]
+    fn srtp_no_seq_roundtrips_with_zero_index_and_preserves_header() {
+        let master = [0x42_u8; SRTP_MASTER_KEY_LEN + SRTP_MASTER_SALT_LEN];
+        let ctx = SrtpContext::from_combined(&master).unwrap();
+        let mut plain = vec![0x80, 112, 0, 77, 0, 0, 1, 0, 0xDE, 0xAD, 0xBE, 0xEF];
+        plain.extend_from_slice(b"hello-sfu");
+
+        let enc = ctx.unprotect_rtp_no_seq(&plain).unwrap();
+        assert_eq!(&enc[..12], &plain[..12]);
+        assert_ne!(&enc[12..], &plain[12..]);
+
+        let dec = ctx.unprotect_rtp_no_seq(&enc).unwrap();
+        assert_eq!(dec, plain);
     }
 }
