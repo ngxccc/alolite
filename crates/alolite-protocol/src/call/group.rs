@@ -104,6 +104,65 @@ pub fn build_group_sharescreen_params(group_id: &str, call_id: u32, enabled: boo
     ])
 }
 
+/// Basic payload builder for `/api/voicecall/group/adduser` (`12435`).
+pub fn build_group_add_user_params(group_id: &str, call_id: u32, user_ids: &[String]) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+        (
+            "members",
+            Value::Array(
+                user_ids
+                    .iter()
+                    .map(|id| Value::String(id.clone()))
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/answer` (`12436`).
+pub fn build_group_answer_params(group_id: &str, call_id: u32, status: i32) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+        ("status", Value::from(status)),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/cancel` (`12437`).
+pub fn build_group_cancel_params(group_id: &str, call_id: u32) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/endcall` (`12438`).
+pub fn build_group_end_call_params(group_id: &str, call_id: u32) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/state` (`12445`).
+pub fn build_group_state_params(group_id: &str, call_id: u32) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+    ])
+}
+
+/// Basic payload builder for `/api/voicecall/group/notify` (`12447`).
+pub fn build_group_notify_params(group_id: &str, call_id: u32, data: Value) -> Value {
+    wire::obj(&[
+        ("groupId", Value::String(group_id.to_string())),
+        ("callId", Value::from(call_id)),
+        ("data", data),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
