@@ -342,6 +342,13 @@ impl MessageStore {
         if threads.is_empty() && messages.is_empty() {
             return Ok(0);
         }
+        #[cfg(feature = "tracy")]
+        let _tracy_span = tracing::info_span!(
+            "db.batch_upsert_threads_and_messages",
+            threads = threads.len(),
+            messages = messages.len()
+        )
+        .entered();
         self.with_immediate_tx(|store| {
             for t in threads {
                 upsert_thread_on_conn(&store.conn, t)?;

@@ -4,11 +4,13 @@ AloLite includes an optional `tracy` Cargo feature for real-time profiling with 
 
 ## Where it lives
 
-- `crates/alolite-desktop/Cargo.toml`: `tracy = ["dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy", "alolite-call-media/tracy"]`
-- `crates/alolite-desktop/src/tracy_prof.rs`: `init()`, `enter_span(name)`, `mark_event(name)` (with unit tests)
-- `crates/alolite-desktop/src/main.rs`: calls `tracy_prof::init()` at startup under `#[cfg(feature = "tracy")]`
+- `crates/alolite-desktop/Cargo.toml`: `tracy = ["dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy", "alolite-call-media/tracy", "alolite-core/tracy"]`
+- `crates/alolite-core/Cargo.toml`: `tracy = ["alolite-storage/tracy"]`
+- `crates/alolite-desktop/src/tracy_prof.rs`: `init()` (with idempotency unit test)
+- `crates/alolite-desktop/src/main.rs`: calls `tracy_prof::init()` after CLI/MCP early exits and logging initialization under `#[cfg(feature = "tracy")]`
 - `crates/alolite-call-media/src/engine/rtp.rs`: `call.decode_and_queue_audio` span
-- `crates/alolite-storage/src/messages.rs`: `db.upsert_messages_batch` span (enabled when `alolite-storage/tracy` is turned on)
+- `crates/alolite-call-media/src/video/mod.rs`: `video.reassembler_push` span
+- `crates/alolite-storage/src/messages.rs`: `db.upsert_messages_batch` and `db.batch_upsert_threads_and_messages` spans
 
 ## Running
 
@@ -19,7 +21,7 @@ cargo run --release -p alolite-desktop --features tracy
 
 ## Protocol compatibility
 
-`tracing-tracy 0.11.4` pulls `tracy-client-sys 0.29.0`, which uses **`ProtocolVersion = 82`** — compatible with **Tracy `v0.14.0` / `v0.14.1`** (`tracy-capture` / `tracy-csvexport`). Tracy `0.15.0` is incompatible until a newer `tracy-client-sys` release is published.
+`tracing-tracy 0.12.0` pulls `tracy-client 0.19.1` and `tracy-client-sys 0.31.0`, which targets **Tracy `v0.15.0`** (`tracy-capture` / `tracy-csvexport`).
 
 ## Capturing & exporting (CLI)
 

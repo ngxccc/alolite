@@ -205,6 +205,9 @@ jobs:
       - name: Desktop Tests
         run: cargo nextest run -p alolite-desktop --locked
 
+      - name: Tracy Feature Tests
+        run: cargo nextest run -p alolite-desktop --features tracy --locked tracy_prof::tests
+
       - name: Release Check
         env:
           RUSTFLAGS: -D warnings

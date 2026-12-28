@@ -13,6 +13,7 @@ description = "UI-independent CoreEngine orchestration, IPC DTOs, settings, and 
 default = []
 call = ["alolite-call-media/call"]
 memprof = ["alolite-services/memprof"]
+tracy = ["alolite-storage/tracy"]
 typegen = [
   "dep:specta",
   "alolite-common/typegen",

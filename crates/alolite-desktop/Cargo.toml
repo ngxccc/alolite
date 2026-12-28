@@ -13,7 +13,13 @@ default = ["custom-protocol", "call"]
 custom-protocol = ["tauri/custom-protocol"]
 call = ["alolite-core/call", "alolite-call-media/call"]
 memprof = ["alolite-core/memprof", "alolite-services/memprof"]
-tracy = ["dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy", "alolite-call-media/tracy"]
+tracy = [
+  "dep:tracing",
+  "dep:tracing-subscriber",
+  "dep:tracing-tracy",
+  "alolite-call-media/tracy",
+  "alolite-core/tracy",
+]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -45,7 +51,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
   "registry",
   "std",
 ], optional = true }
-tracing-tracy = { version = "0.11", optional = true }
+tracing-tracy = { version = "0.12", optional = true }
 tauri = { version = "2", features = ["tray-icon", "linux-ksni", "protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
