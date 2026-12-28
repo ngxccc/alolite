@@ -128,7 +128,7 @@ jobs:
           cargo clippy -p alolite-core --features typegen --test ipc_types_sync -- -D warnings
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: nextest
 
@@ -198,7 +198,7 @@ jobs:
           gui-dependencies: "true"
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: nextest
 
@@ -238,7 +238,7 @@ jobs:
           gui-dependencies: "false"
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: nextest
 
