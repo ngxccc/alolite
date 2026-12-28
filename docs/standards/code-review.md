@@ -21,6 +21,7 @@ These repository overrides and structural invariants apply during `/code-review`
 - **Model the domain and type discipline.** Encode stateful logic and repeated shape assumptions in explicit state machines, tables or registries, or typed wire structs so illegal states are unrepresentable. Parse external Zalo wire payloads at boundaries and keep domain logic pure.
 - **Minimize reader load and subtract first.** Remove dead weight before adding abstractions, collapse one-caller wrappers, and shrink mutable scope.
 - **Clean cutover.** When introducing a new internal API or target architecture, migrate all callers and delete legacy APIs or throwaway compatibility shims in the same wave.
+- **Module and function size limits (zero grandfathering).** Keep every production Rust file (`crates/**/src/**/*.rs`, excluding inline `#[cfg(test)]` blocks and dedicated test/generated files) and Desktop TypeScript/TSX file (`apps/desktop/src/**/*.{ts,tsx}`, excluding `.test.`, `.spec.`, `.generated.ts`) at or under **1,000 lines**, enforced as a hard error by `bun run check:arch` (`file-size-limit`). Keep Rust functions at or under **150 lines**, enforced via `clippy.toml` (`too-many-lines-threshold = 150`) and `[workspace.lints.clippy]` (`too_many_lines = "warn"`, promoted to error under `-D warnings`).
 
 ## Writing architecture checks and lint rules
 
@@ -33,13 +34,14 @@ When adding or updating a guardrail in `scripts/checks/` (`bun run check:arch`),
 
 ## Rule to enforcer map
 
-| Rule / invariant                                                                                        | Automated enforcer                                                                     |
-| :------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------- |
-| `StoreHandle` persistence boundary, `protocol/` and `storage/` purity, Tauri command non-blocking reads | `bun run check:arch` (`scripts/check-architecture.ts`)                                 |
-| UI cross-feature boundary, Bun workspace lockfile hygiene, strict IPC dispatch coverage                 | `bun run check:arch` (`scripts/check-architecture.ts`)                                 |
-| `.github` YAML syntax, `labeler.yml` glob safety, `RUNNER_OS` guards for `GITHUB_ENV` paths             | `bun run check:arch` (`github-yaml-hygiene`)                                           |
-| Cross-platform `package.json` lifecycle hooks (no POSIX `./*.sh`) and valid `AGENTS.md` doc links       | `bun run check:arch` (`cross-platform-package-scripts`, `agents-doc-pointers`)         |
-| Clean-room `re-notes/` specs (IP boundary, canonical headers, zero secrets/PII, valid repo pointers)    | `bun run check:arch` (`re-notes-clean-room`)                                           |
-| Comment & suppression hygiene (banners, bare TODOs, VN prose, RE leaks, rustdoc bloat, TS suppressions) | `bun run check:arch` (`comment-hygiene`), `[workspace.lints.clippy]`, `.oxlintrc.json` |
-| Cross-OS LF line endings                                                                                | `.gitattributes` + Rust `ipc_types_sync` test                                          |
-| Script lint, unit tests, Rust/UI formatting & guardrails on commit                                      | `.githooks/pre-commit`                                                                 |
+| Rule / invariant                                                                                            | Automated enforcer                                                                     |
+| :---------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
+| `StoreHandle` persistence boundary, `protocol/` and `storage/` purity, Tauri command non-blocking reads     | `bun run check:arch` (`scripts/check-architecture.ts`)                                 |
+| UI cross-feature boundary, Bun workspace lockfile hygiene, strict IPC dispatch coverage                     | `bun run check:arch` (`scripts/check-architecture.ts`)                                 |
+| `.github` YAML syntax, `labeler.yml` glob safety, `RUNNER_OS` guards for `GITHUB_ENV` paths                 | `bun run check:arch` (`github-yaml-hygiene`)                                           |
+| Cross-platform `package.json` lifecycle hooks (no POSIX `./*.sh`) and valid `AGENTS.md` doc links           | `bun run check:arch` (`cross-platform-package-scripts`, `agents-doc-pointers`)         |
+| Clean-room `re-notes/` specs (IP boundary, canonical headers, zero secrets/PII, valid repo pointers)        | `bun run check:arch` (`re-notes-clean-room`)                                           |
+| Comment & suppression hygiene (banners, bare TODOs, VN prose, RE leaks, rustdoc bloat, TS suppressions)     | `bun run check:arch` (`comment-hygiene`), `[workspace.lints.clippy]`, `.oxlintrc.json` |
+| Production file size (`<= 1,000` lines for Rust & Desktop TS/TSX) and Rust function length (`<= 150` lines) | `bun run check:arch` (`file-size-limit`), `clippy.toml` + `too_many_lines`             |
+| Cross-OS LF line endings                                                                                    | `.gitattributes` + Rust `ipc_types_sync` test                                          |
+| Script lint, unit tests, Rust/UI formatting & guardrails on commit                                          | `.githooks/pre-commit`                                                                 |

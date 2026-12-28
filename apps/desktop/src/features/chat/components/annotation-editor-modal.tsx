@@ -19,7 +19,6 @@ import {
   DEFAULT_CALLOUT_SIZE,
   DEFAULT_HIGHLIGHTER_WIDTH,
   DEFAULT_INK_COLOR,
-  ZOOM_STEP,
 } from "@/features/chat/constants/annotation-palette";
 import {
   appendPenPoint,
@@ -54,6 +53,7 @@ import {
 import { cn } from "cn";
 import { useUIStore, type PendingAttachment } from "@/stores";
 import { AnnotationEditorDock } from "./annotation-editor-dock";
+import { useAnnotationShortcuts } from "./use-annotation-shortcuts";
 import {
   AnnotationCropBar,
   AnnotationInlineTextEditor,
@@ -355,148 +355,30 @@ export function AnnotationEditorModal({
     }
   }, []);
 
-  // Global keyboard shortcuts inside modal
-  useEffect(() => {
-    if (!open) return;
+  const hasTextDraft = useCallback(() => textDraftRef.current !== null, []);
+  const clearTextDraft = useCallback(() => {
+    setTextDraft(null);
+    setHiddenOpIndex(null);
+  }, [setTextDraft]);
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
-
-      if (e.code === "Space" && !inInput) {
-        e.preventDefault();
-        setSpacePressed(true);
-        return;
-      }
-
-      if (e.key === "Escape") {
-        if (textDraftRef.current) {
-          e.preventDefault();
-          e.stopPropagation();
-          setTextDraft(null);
-          setHiddenOpIndex(null);
-          return;
-        }
-        if (cropDraft) {
-          e.preventDefault();
-          e.stopPropagation();
-          setCropDraft(null);
-          return;
-        }
-        if (selectedOpIndex !== null) {
-          e.preventDefault();
-          e.stopPropagation();
-          setSelectedOpIndex(null);
-          return;
-        }
-        return;
-      }
-
-      if (inInput) return;
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        setSelectedOpIndex(null);
-        if (e.shiftKey) {
-          setHistory((prev) => redoOp(prev));
-        } else {
-          setHistory((prev) => undoOp(prev));
-        }
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        setSelectedOpIndex(null);
-        setHistory((prev) => redoOp(prev));
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        e.preventDefault();
-        if (appliedCrop || cropDraft) {
-          setAppliedCrop(null);
-          setCropDraft(null);
-          useUIStore.getState().showToast("Đã khôi phục toàn bộ ảnh gốc.", "info");
-        }
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
-        e.preventDefault();
-        applyButtonZoom(zoom + ZOOM_STEP);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key === "-") {
-        e.preventDefault();
-        applyButtonZoom(zoom - ZOOM_STEP);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key === "0") {
-        e.preventDefault();
-        resetView();
-        return;
-      }
-
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedOpIndex !== null) {
-        e.preventDefault();
-        setHistory((prev) => removeOpAt(prev, selectedOpIndex));
-        setSelectedOpIndex(null);
-        return;
-      }
-
-      if (e.key === "Enter" && cropDraft && tool === "crop") {
-        e.preventDefault();
-        if (cropDraft.width >= 8 && cropDraft.height >= 8) {
-          setAppliedCrop(cropDraft);
-        }
-        setCropDraft(null);
-        setTool("select");
-        return;
-      }
-
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        const keyMap: Record<string, AnnotationTool> = {
-          v: "select",
-          p: "pen",
-          h: "highlighter",
-          r: "rect",
-          o: "ellipse",
-          a: "arrow",
-          b: "blur",
-          t: "text",
-          n: "callout",
-          c: "crop",
-        };
-        const matched = keyMap[e.key.toLowerCase()];
-        if (matched) {
-          e.preventDefault();
-          setTool(matched);
-        }
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space") {
-        setSpacePressed(false);
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-    };
-  }, [
+  useAnnotationShortcuts({
     open,
     appliedCrop,
     cropDraft,
     selectedOpIndex,
     tool,
     zoom,
+    hasTextDraft,
+    clearTextDraft,
+    setSpacePressed,
+    setCropDraft,
+    setAppliedCrop,
+    setSelectedOpIndex,
+    setHistory,
+    setTool,
     applyButtonZoom,
     resetView,
-    setTextDraft,
-  ]);
+  });
 
   const getPointFromPointer = (e: ReactPointerEvent<HTMLCanvasElement>): Point | null => {
     const canvas = canvasRef.current;

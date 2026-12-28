@@ -806,6 +806,10 @@ async fn export_diagnostic_report_collects_scrubbed_logs_and_excludes_secrets() 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "multi-phase account-switch isolation integration test"
+)]
 async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() {
     use std::sync::{Arc, Mutex as StdMutex};
 
