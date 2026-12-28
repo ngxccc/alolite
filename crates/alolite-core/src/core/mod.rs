@@ -4,6 +4,7 @@ pub mod events;
 pub mod ipc;
 pub mod settings;
 pub mod stickers;
+pub mod voice;
 
 pub use alolite_call_media::engine::CallAudioMode;
 pub use autoreply::{
