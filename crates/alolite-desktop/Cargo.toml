@@ -13,7 +13,7 @@ default = ["custom-protocol", "call"]
 custom-protocol = ["tauri/custom-protocol"]
 call = ["alolite-core/call", "alolite-call-media/call"]
 memprof = ["alolite-core/memprof", "alolite-services/memprof"]
-tracy = ["dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy"]
+tracy = ["dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy", "alolite-call-media/tracy"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

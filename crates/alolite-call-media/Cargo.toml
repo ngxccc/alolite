@@ -13,6 +13,7 @@ description = "Real-time audio/video call media pipeline, DSP, and codecs for Al
 default = []
 call = ["dep:pkg-config", "dep:cc", "dep:sonora", "dep:alolite-deepfilternet", "dep:opusic-sys"]
 typegen = ["dep:specta", "alolite-common/typegen", "alolite-protocol/typegen"]
+tracy = ["dep:tracing"]
 
 [build-dependencies]
 cc = { version = "1.11", optional = true }
@@ -28,6 +29,7 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 sonora = { version = "0.3", optional = true }
 specta = { version = "2.0.0-rc.29", features = ["derive", "serde_json1"], optional = true }
+tracing = { version = "0.1", optional = true }
 tokio = { version = "1", default-features = false, features = [
   "rt-multi-thread",
   "macros",

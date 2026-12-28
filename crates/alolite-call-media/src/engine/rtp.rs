@@ -419,6 +419,8 @@ pub(super) fn decode_and_queue_audio(
     neteq: &Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
     srtp_drop_count: &AtomicU64,
 ) -> bool {
+    #[cfg(feature = "tracy")]
+    let _tracy_span = tracing::info_span!("call.decode_and_queue_audio").entered();
     let Some(ctx) = srtp_rx else {
         srtp_drop_count.fetch_add(1, Ordering::Relaxed);
         return false;

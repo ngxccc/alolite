@@ -324,6 +324,9 @@ impl MessageStore {
         if msgs.is_empty() {
             return Ok(0);
         }
+        #[cfg(feature = "tracy")]
+        let _tracy_span =
+            tracing::info_span!("db.upsert_messages_batch", count = msgs.len()).entered();
         self.with_immediate_tx(|store| {
             upsert_messages_on_conn(&store.conn, msgs, RecallPolicy::Overwrite)
         })
