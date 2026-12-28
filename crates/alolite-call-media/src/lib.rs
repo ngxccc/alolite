@@ -1,6 +1,7 @@
 #[cfg(alolite_call_native)]
 pub mod apm;
 pub mod audio_backend;
+pub mod audio_mixer;
 #[cfg(alolite_call_native)]
 pub mod dfn_weights;
 pub mod engine;
