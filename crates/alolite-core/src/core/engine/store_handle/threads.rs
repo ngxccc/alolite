@@ -38,9 +38,12 @@ impl StoreHandle {
     }
 
     pub async fn list_threads(&self, preload_msgs: usize) -> Vec<Thread> {
+        let load_start = std::time::Instant::now();
         let (paths, uin, db_path, _) = self.snapshot_location();
         let pool = self.pool_for(&db_path);
-        tokio::task::spawn_blocking(move || {
+        let threads = tokio::task::spawn_blocking(move || {
+            #[cfg(feature = "tracy")]
+            let _span = tracing::info_span!("core.list_threads").entered();
             let mut threads = load_threads_cache(&paths, &uin);
             if let Err(err) = hydrate_with_repairs(&pool, &mut threads, preload_msgs) {
                 alolite_common::logger::log_error(
@@ -51,7 +54,20 @@ impl StoreHandle {
             threads
         })
         .await
-        .unwrap_or_default()
+        .unwrap_or_default();
+        static LOGGED_FIRST_LOAD: std::sync::Once = std::sync::Once::new();
+        LOGGED_FIRST_LOAD.call_once(|| {
+            alolite_common::logger::log_tag(
+                "bench",
+                alolite_common::logger::LogLevel::Warn,
+                &format!(
+                    "bench:first_messages_load_ms={} threads={}",
+                    load_start.elapsed().as_millis(),
+                    threads.len()
+                ),
+            );
+        });
+        threads
     }
 
     pub async fn hydrate_account_threads(

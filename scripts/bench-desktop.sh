@@ -202,6 +202,11 @@ if [[ -z "$FIRST_UI_MS" && -r "${HOME}/.local/share/alolite/logs/latest.log" ]];
   FIRST_UI_MS=$(awk -F'bench:first_ui_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "${HOME}/.local/share/alolite/logs/latest.log" 2>/dev/null || true)
 fi
 
+FIRST_MSGS_MS=$(awk -F'bench:first_messages_load_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
+if [[ -z "$FIRST_MSGS_MS" && -r "${HOME}/.local/share/alolite/logs/latest.log" ]]; then
+  FIRST_MSGS_MS=$(awk -F'bench:first_messages_load_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "${HOME}/.local/share/alolite/logs/latest.log" 2>/dev/null || true)
+fi
+
 cat <<EOF
 | Metric | Value |
 |---|---|
@@ -217,4 +222,5 @@ cat <<EOF
 | Idle RSS (tree total) | ${IDLE_RSS_KB} KB |
 | Idle PSS (tree total) | ${TREE_PSS_KB:-n/a} KB (main: ${MAIN_PSS_KB:-n/a} KB, private dirty: ${MAIN_PRIV_DIRTY_KB:-n/a} KB) |
 | Time to first UI | ${FIRST_UI_MS:-n/a} ms |
+| First messages load | ${FIRST_MSGS_MS:-n/a} ms |
 EOF
