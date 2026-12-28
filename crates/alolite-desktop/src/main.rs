@@ -179,7 +179,7 @@ fn main() -> anyhow::Result<()> {
             let _first_ui_span = tracing::info_span!("desktop.first_ui").entered();
             logger::log_tag(
                 "bench",
-                logger::LogLevel::Info,
+                logger::LogLevel::Warn,
                 &format!("bench:first_ui_ms={}", startup_instant.elapsed().as_millis()),
             );
             let tray = match TrayController::new(app.handle(), profile_name, !start_hidden) {

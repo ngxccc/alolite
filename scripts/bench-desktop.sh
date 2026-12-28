@@ -158,6 +158,9 @@ if [[ -s "$TIME_FILE" ]]; then
 fi
 
 FIRST_UI_MS=$(awk -F'bench:first_ui_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
+if [[ -z "$FIRST_UI_MS" && -r "${HOME}/.local/share/alolite/logs/latest.log" ]]; then
+  FIRST_UI_MS=$(awk -F'bench:first_ui_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "${HOME}/.local/share/alolite/logs/latest.log" 2>/dev/null || true)
+fi
 
 cat <<EOF
 | Metric | Value |
