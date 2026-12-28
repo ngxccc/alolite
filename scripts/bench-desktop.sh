@@ -114,6 +114,9 @@ sum_tree_rss_kb() {
 
 PEAK_RSS_KB=""
 IDLE_CPU="n/a"
+IDLE_CPU_NORM="n/a"
+IDLE_CPU_MS="n/a"
+NPROCS=$(nproc 2>/dev/null || echo 1)
 IDLE_RSS_KB="n/a"
 TREE_COUNT=0
 sleep "$WARMUP_SECS"
@@ -131,8 +134,12 @@ if kill -0 "$APP_PID" 2>/dev/null; then
   IDLE_RSS_KB=$(sum_tree_rss_kb "$TREE_PIDS")
   DT_MS=$((T1_MS - T0_MS))
   if [[ "$DT_MS" -gt 0 ]]; then
-    IDLE_CPU=$(awk -v dticks="$((T1_TICKS - T0_TICKS))" -v clk="$CLK_TCK" -v dtms="$DT_MS" \
+    DTICKS=$((T1_TICKS - T0_TICKS))
+    IDLE_CPU_MS=$(awk -v dticks="$DTICKS" -v clk="$CLK_TCK" 'BEGIN { printf "%.0f", (dticks * 1000.0) / clk }')
+    IDLE_CPU=$(awk -v dticks="$DTICKS" -v clk="$CLK_TCK" -v dtms="$DT_MS" \
       'BEGIN { printf "%.1f", (dticks * 100000.0) / (clk * dtms) }')
+    IDLE_CPU_NORM=$(awk -v dticks="$DTICKS" -v clk="$CLK_TCK" -v dtms="$DT_MS" -v np="$NPROCS" \
+      'BEGIN { printf "%.2f", (dticks * 100000.0) / (clk * dtms * np) }')
   fi
   if [[ -r "/proc/${APP_PID}/status" ]]; then
     PEAK_RSS_KB=$(awk '/^VmHWM:/ {print $2}' "/proc/${APP_PID}/status")
@@ -157,13 +164,13 @@ cat <<EOF
 |---|---|
 | Commit | \`${COMMIT_SHA}\` |
 | OS | ${OS_INFO} |
-| CPU | ${CPU_MODEL} |
+| CPU | ${CPU_MODEL} (${NPROCS} threads) |
 | Binary | \`${BIN}\` |
 | Warmup | ${WARMUP_SECS}s |
 | Sample window | ${SAMPLE_SECS}s (${TREE_COUNT} procs) |
 | Elapsed | ${ELAPSED_MS} ms |
 | Peak RSS (main) | ${PEAK_RSS_KB:-n/a} KB |
-| Idle CPU (tree delta) | ${IDLE_CPU}% |
+| Idle CPU (tree delta) | ${IDLE_CPU_NORM}% of total (${IDLE_CPU}% 1-core, ${IDLE_CPU_MS} ms) |
 | Idle RSS (tree total) | ${IDLE_RSS_KB} KB |
 | Time to first message view | ${TTFMV_MS:-n/a} ms |
 EOF
