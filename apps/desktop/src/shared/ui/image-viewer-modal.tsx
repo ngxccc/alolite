@@ -125,12 +125,12 @@ function ImageViewerModalBody({
   const applyZoom = (nextZoom: number) => {
     const clamped = clampZoom(nextZoom);
     zoomRef.current = clamped;
-    setZoom(clamped);
     if (clamped <= 1) {
       panRef.current = { x: 0, y: 0 };
       setPan({ x: 0, y: 0 });
     }
     scheduleTransform();
+    setZoom(clamped);
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -191,7 +191,7 @@ function ImageViewerModalBody({
       <DialogContent
         data-theme="dark"
         showCloseButton={false}
-        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-canvas/95 p-0 text-foreground ring-0 sm:max-w-screen"
+        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-canvas p-0 text-foreground ring-0 sm:max-w-screen"
       >
         <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex h-14 items-center justify-between bg-linear-to-b from-canvas/80 to-transparent px-5">
           <div className="pointer-events-auto min-w-0">
@@ -344,8 +344,10 @@ function ImageViewerModalBody({
               src={src}
               alt={viewer.title || "Hình ảnh"}
               draggable={false}
+              decoding="async"
               style={{
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                backfaceVisibility: "hidden",
               }}
               className="max-h-full max-w-full origin-center object-contain will-change-transform"
             />
