@@ -27,6 +27,7 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
     setAutostartEnabled(next);
     void getIpcClient()
       .setAutostartEnabled(next, true)
+      .then((val) => setAutostartEnabled(Boolean(val)))
       .catch(() => setAutostartEnabled(!next));
   };
 
