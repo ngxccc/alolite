@@ -56,6 +56,7 @@ import { useSenderLookup } from "./use-sender-lookup";
 
 const EMPTY_MENTION_NAMES: readonly string[] = [];
 const EMPTY_TYPING_ENTRIES: readonly TypingEntry[] = [];
+let loggedFirstMessageView = false;
 
 export function ChatArea() {
   const thread: Thread | undefined = useChatStore((s) =>
@@ -85,6 +86,13 @@ export function ChatArea() {
   const threadGeneration = useChatStore((s) => s.threadGeneration);
   const hydratedGenByThreadRef = useRef<Map<string, number>>(new Map());
   const lastPresenceCheckAtRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    if (!loggedFirstMessageView && thread && thread.messages.length > 0) {
+      loggedFirstMessageView = true;
+      console.info(`bench:first_message_view_ms=${Math.round(performance.now())}`);
+    }
+  }, [thread]);
 
   const pinnedMessages = useMemo(
     () =>
