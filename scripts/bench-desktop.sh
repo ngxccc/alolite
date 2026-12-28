@@ -4,17 +4,20 @@ set -euo pipefail
 BIN="${BIN:-target/release/alolite-desktop}"
 CUSTOM_BIN=false
 WARMUP_SECS=30
+SAMPLE_SECS=5
 
 usage() {
   cat <<'EOF'
-Usage: scripts/bench-desktop.sh [--bin PATH] [--warmup SECONDS]
+Usage: scripts/bench-desktop.sh [--bin PATH] [--warmup SECONDS] [--sample SECONDS]
 
-Measures idle CPU%/RSS and peak RSS for the AloLite desktop release binary
-and prints a Markdown summary table ready for PRs or documentation.
+Measures idle CPU% (delta over process tree including WebKit child processes),
+idle RSS (tree total), peak RSS (main process), and optional
+first-message-view log marker for the AloLite desktop release binary.
 
 Options:
   --bin PATH        Path to a prebuilt desktop binary (skips cargo build)
   --warmup SECONDS  Seconds to wait before sampling idle CPU/RSS (default: 30)
+  --sample SECONDS  Sampling window for delta idle CPU (default: 5)
   -h, --help        Show this help message and exit
 EOF
 }
@@ -28,6 +31,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --warmup)
       WARMUP_SECS="$2"
+      shift 2
+      ;;
+    --sample)
+      SAMPLE_SECS="$2"
       shift 2
       ;;
     -h|--help)
@@ -63,19 +70,74 @@ else
 fi
 APP_PID=$!
 
+collect_tree_pids() {
+  local root="$1"
+  local queue=("$root")
+  local seen=()
+  while [[ ${#queue[@]} -gt 0 ]]; do
+    local p="${queue[0]}"
+    queue=("${queue[@]:1}")
+    seen+=("$p")
+    local child
+    while read -r child; do
+      [[ -n "$child" ]] && queue+=("$child")
+    done < <(pgrep -P "$p" 2>/dev/null || true)
+  done
+  echo "${seen[*]}"
+}
+
+sum_tree_cpu_ticks() {
+  local total=0
+  local p
+  for p in $1; do
+    if [[ -r "/proc/${p}/stat" ]]; then
+      local ticks
+      ticks=$(awk '{print $14 + $15}' "/proc/${p}/stat" 2>/dev/null || echo 0)
+      total=$((total + ticks))
+    fi
+  done
+  echo "$total"
+}
+
+sum_tree_rss_kb() {
+  local total=0
+  local p
+  for p in $1; do
+    if [[ -r "/proc/${p}/status" ]]; then
+      local rss
+      rss=$(awk '/^VmRSS:/ {print $2}' "/proc/${p}/status" 2>/dev/null || echo 0)
+      total=$((total + ${rss:-0}))
+    fi
+  done
+  echo "$total"
+}
+
 PEAK_RSS_KB=""
+IDLE_CPU="n/a"
+IDLE_RSS_KB="n/a"
+TREE_COUNT=0
 sleep "$WARMUP_SECS"
 if kill -0 "$APP_PID" 2>/dev/null; then
-  PS_LINE=$(ps -p "$APP_PID" -o pcpu=,rss= | tr -s ' ')
-  IDLE_CPU=$(echo "$PS_LINE" | awk '{print $1}')
-  IDLE_RSS_KB=$(echo "$PS_LINE" | awk '{print $2}')
+  CLK_TCK=$(getconf CLK_TCK 2>/dev/null || echo 100)
+  TREE_PIDS=$(collect_tree_pids "$APP_PID")
+  TREE_COUNT=$(wc -w <<<"$TREE_PIDS")
+  T0_TICKS=$(sum_tree_cpu_ticks "$TREE_PIDS")
+  T0_MS=$(date +%s%3N)
+  sleep "$SAMPLE_SECS"
+  TREE_PIDS=$(collect_tree_pids "$APP_PID")
+  TREE_COUNT=$(wc -w <<<"$TREE_PIDS")
+  T1_TICKS=$(sum_tree_cpu_ticks "$TREE_PIDS")
+  T1_MS=$(date +%s%3N)
+  IDLE_RSS_KB=$(sum_tree_rss_kb "$TREE_PIDS")
+  DT_MS=$((T1_MS - T0_MS))
+  if [[ "$DT_MS" -gt 0 ]]; then
+    IDLE_CPU=$(awk -v dticks="$((T1_TICKS - T0_TICKS))" -v clk="$CLK_TCK" -v dtms="$DT_MS" \
+      'BEGIN { printf "%.1f", (dticks * 100000.0) / (clk * dtms) }')
+  fi
   if [[ -r "/proc/${APP_PID}/status" ]]; then
     PEAK_RSS_KB=$(awk '/^VmHWM:/ {print $2}' "/proc/${APP_PID}/status")
   fi
   kill "$APP_PID" 2>/dev/null || true
-else
-  IDLE_CPU="n/a"
-  IDLE_RSS_KB="n/a"
 fi
 wait "$APP_PID" 2>/dev/null || true
 
@@ -88,6 +150,8 @@ if [[ -s "$TIME_FILE" ]]; then
   fi
 fi
 
+TTFMV_MS=$(awk -F'bench:first_message_view_ms=' 'NF>1 {sub(/[^0-9].*/, "", $2); print $2; exit}' "$LOG_FILE" 2>/dev/null || true)
+
 cat <<EOF
 | Metric | Value |
 |---|---|
@@ -96,8 +160,10 @@ cat <<EOF
 | CPU | ${CPU_MODEL} |
 | Binary | \`${BIN}\` |
 | Warmup | ${WARMUP_SECS}s |
+| Sample window | ${SAMPLE_SECS}s (${TREE_COUNT} procs) |
 | Elapsed | ${ELAPSED_MS} ms |
-| Peak RSS | ${PEAK_RSS_KB:-n/a} KB |
-| Idle CPU | ${IDLE_CPU}% |
-| Idle RSS | ${IDLE_RSS_KB} KB |
+| Peak RSS (main) | ${PEAK_RSS_KB:-n/a} KB |
+| Idle CPU (tree delta) | ${IDLE_CPU}% |
+| Idle RSS (tree total) | ${IDLE_RSS_KB} KB |
+| Time to first message view | ${TTFMV_MS:-n/a} ms |
 EOF
