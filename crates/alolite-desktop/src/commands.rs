@@ -425,3 +425,41 @@ pub fn cancel_ocr_extraction(state: State<'_, OcrState>) -> Result<(), CoreError
     state.cancel_active();
     Ok(())
 }
+
+#[tauri::command]
+pub async fn get_autostart_enabled() -> Result<bool, CoreErrorDto> {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(path) = crate::autostart::autostart_desktop_path() else {
+            return Ok(false);
+        };
+        Ok(crate::autostart::is_enabled_at(&path).await)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub async fn set_autostart_enabled(
+    enabled: bool,
+    start_hidden: bool,
+) -> Result<bool, CoreErrorDto> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = crate::autostart::autostart_desktop_path()
+            .ok_or_else(|| CoreErrorDto::internal("Could not resolve XDG autostart path"))?;
+        let exec_path = std::env::current_exe()
+            .map_err(|err| CoreErrorDto::internal(format!("current_exe: {err}")))?;
+        crate::autostart::set_enabled_at(path, enabled, exec_path, start_hidden)
+            .await
+            .map_err(|err| CoreErrorDto::internal(err.to_string()))?;
+        Ok(enabled)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (enabled, start_hidden);
+        Ok(false)
+    }
+}
