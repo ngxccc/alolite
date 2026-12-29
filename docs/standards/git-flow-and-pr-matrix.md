@@ -55,7 +55,7 @@ Rules:
 
 ### Standard PR body schema (`.github/PULL_REQUEST_TEMPLATE.md`)
 
-Every PR opened against `main` must follow [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md) as the single source of truth (`## Summary`, `## Context`, `## Evidence`, `## Checklist`). Do not duplicate the template inline in documentation.
+Every PR opened against `main` must follow [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md) as the single source of truth (`## Summary`, `## Context`, `## Evidence`, `## Checklist`), enforced automatically on PR open/edit by `.github/workflows/pr-format.yml` (`scripts/pr-format-check.ts`) with all checklist items checked (`- [x]`). Do not duplicate the template inline in documentation.
 
 Tier 3 also requires an ADR link in `## Summary`, a protocol capture or evidence reference (`re-notes/...`), and a rollback note for schema or protocol changes under `## Evidence`.
 
