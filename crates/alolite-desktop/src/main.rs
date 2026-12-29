@@ -64,7 +64,6 @@ struct DesktopSetupContext {
 
 fn main() -> anyhow::Result<()> {
     let startup_instant = std::time::Instant::now();
-    configure_linux_wayland_env();
 
     let argv0 = std::env::args().next().unwrap_or_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -125,16 +124,6 @@ fn main() -> anyhow::Result<()> {
     app.run(move |app_handle, event| handle_run_event(app_handle, event, &rt_handle));
 
     Ok(())
-}
-
-fn configure_linux_wayland_env() {
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-    {
-        // Work around WebKitGTK DMA-BUF black-screen rendering bugs on Wayland (e.g. Hyprland).
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
 }
 
 fn handle_early_cli_flags(args: &[String]) -> bool {
@@ -276,6 +265,9 @@ fn build_tauri_app(
             commands::get_screenshot_shortcut_info,
             commands::extract_text_from_image,
             commands::cancel_ocr_extraction,
+            commands::get_storage_usage,
+            commands::clear_storage_cache,
+            commands::export_chat_history,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))

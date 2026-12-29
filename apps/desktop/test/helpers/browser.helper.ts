@@ -7,9 +7,15 @@ export interface E2ePage {
   evaluate: <T, A = void>(fn: (arg: A) => Promise<T> | T, arg?: A) => Promise<T>;
   addInitScript: (script: string | (() => void)) => Promise<void>;
   waitForSelector: (selector: string, opts?: Record<string, unknown>) => Promise<unknown>;
+  waitForFunction: <A = void>(
+    fn: (arg: A) => unknown,
+    arg?: A,
+    opts?: Record<string, unknown>,
+  ) => Promise<unknown>;
   click: (selector: string) => Promise<void>;
   keyboard: {
     press: (key: string) => Promise<void>;
+    type: (text: string) => Promise<void>;
   };
   close: () => Promise<void>;
 }
@@ -116,9 +122,12 @@ export async function launchE2eBrowser(): Promise<E2eBrowser> {
   const playwright = await loadPlaywright();
   const headed = isHeadedMode();
   const executablePath = findLocalBrowserExecutable();
+  const ciArgs = process.env.CI === "true" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [];
   return playwright.chromium.launch({
     headless: !headed,
     ...(executablePath ? { executablePath } : {}),
-    args: headed ? ["--enable-webgl"] : ["--enable-webgl", "--enable-unsafe-swiftshader"],
+    args: headed
+      ? ["--enable-webgl", ...ciArgs]
+      : ["--enable-webgl", "--enable-unsafe-swiftshader", ...ciArgs],
   });
 }

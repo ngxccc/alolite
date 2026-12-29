@@ -24,6 +24,7 @@ import { LogCleanupPanel } from "@/shared/components/log-cleanup-panel";
 import { RowDivider, SectionHeading, SettingCard, SettingsSubView, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 import { CaptureDelayControls } from "./utilities/capture-delay-controls";
+import { StorageUsagePanel } from "./utilities/storage-usage-panel";
 
 const MATCH_MODE_OPTIONS = [
   { value: "contains", label: "Chứa từ khóa" },
@@ -683,6 +684,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           </>
         ) : null}
       </SettingCard>
+
+      <StorageUsagePanel />
 
       <SectionHeading>Chẩn đoán &amp; Báo lỗi</SectionHeading>
       <SettingCard>

@@ -4,7 +4,7 @@ Ubiquitous language for `alolite`. Use these terms verbatim in issues, ADRs, tes
 
 This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary aligned. Update it via `/domain-modeling` when a term is resolved or renamed.
 
-## Session and authentication
+## Session authentication
 
 | Term               | Definition                                                                                                                     | Avoid                        |
 | :----------------- | :----------------------------------------------------------------------------------------------------------------------------- | :--------------------------- |
@@ -16,15 +16,15 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 
 ## Protocol
 
-| Term                 | Definition                                                                                                                                                                                              | Avoid                    |
-| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------- |
-| **ParamCipher v2**   | Request parameter encoding scheme (`src/protocol/param_cipher.rs`) required by the server.                                                                                                              | "param encryption"       |
-| **`signkey`**        | MD5-based signature over selected request parameters (`src/protocol/crypto.rs`), bound to a timestamp or tag.                                                                                           | "checksum", "hash"       |
-| **Command registry** | Sorted 437-endpoint HTTP `commandId` catalog and WebSocket `cmd` catalog in `src/protocol/registry/`, dispatched via `Session::api_get` or `Session::api_post`.                                         | "inline endpoint string" |
-| **Service map**      | Server-provided `zpw_service_map_v3` mapping logical services (`chat`, `group`, `file`, and others) to hosts, managed by `Domains` (`src/protocol/session/domains.rs`) and `src/protocol/endpoints.rs`. | "host list"              |
-| **`error_code`**     | Numeric status inside Zalo JSON responses, classified into `SessionError` or `SessionStatus` (`src/protocol/session/status.rs`). `0` means success.                                                     | "status"                 |
-| **Push / Pull**      | WebSocket message classes (`src/protocol/registry/ws.rs`): `501` and `521` push, `510` and `511` pull, `601` to `604` control.                                                                          | "socket message"         |
-| **Poll cursor**      | Per-account long-poll watermark (`PollState`: `last_action_id`, `last_action_id_other`, and queue cursors) persisted in `Store` to resume `getChatFromPolling` without replaying from `"1"`.            | "sync token", "offset"   |
+| Term                 | Definition                                                                                                                                                                                              | Avoid                  |
+| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------------- |
+| **ParamCipher v2**   | Request parameter encoding scheme (`src/protocol/param_cipher.rs`) required by the server.                                                                                                              | "param encryption"     |
+| **`signkey`**        | MD5-based signature over selected request parameters (`src/protocol/crypto.rs`), bound to a timestamp or tag.                                                                                           | "checksum", "hash"     |
+| **Command registry** | Sorted HTTP `commandId` catalog (`COMMAND_REGISTRY` in `http_table.rs`) and WebSocket `cmd` catalog in `src/protocol/registry/`, dispatched via `Session::api_get` or `Session::api_post`.              |                        | "inline endpoint string" |
+| **Service map**      | Server-provided `zpw_service_map_v3` mapping logical services (`chat`, `group`, `file`, and others) to hosts, managed by `Domains` (`src/protocol/session/domains.rs`) and `src/protocol/endpoints.rs`. | "host list"            |
+| **`error_code`**     | Numeric status inside Zalo JSON responses, classified into `SessionError` or `SessionStatus` (`src/protocol/session/status.rs`). `0` means success.                                                     | "status"               |
+| **Push / Pull**      | WebSocket message classes (`src/protocol/registry/ws.rs`): `501` and `521` push, `510` and `511` pull, `601` to `604` control.                                                                          | "socket message"       |
+| **Poll cursor**      | Per-account long-poll watermark (`PollState`: `last_action_id`, `last_action_id_other`, and queue cursors) persisted in `Store` to resume `getChatFromPolling` without replaying from `"1"`.            | "sync token", "offset" |
 
 ## Chat domain
 
@@ -49,7 +49,7 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 | **Priority / Other (`archivedchat`)** | Binary server-backed inbox classification (`12076`/`12077` on `ApiDomain::Label`, gated by `archived_chat_status`) separating Priority (`Ưu tiên`) from Other (`Khác`); hidden threads never surface in Other.                  | "custom folders", "3-tab archive"    |
 | **Reaction read point**               | Monotonic per-thread reaction cursor (`last_seen_react_id`, schema v7) gating unread-reaction jump candidates and synchronized via `12448`/`12449` (`react_seen`) and `CLEAR_UNREAD_TYPE.REACTION` (`type == 1`).               | "reaction badge", "emoji cursor"     |
 
-## Product and workspace naming
+## Workspace naming
 
 | Term                  | Definition                                                                                                                                                       | Avoid                                                                |
 | :-------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
@@ -70,7 +70,7 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 | **PinnedBar**      | Single-line pinned message banner (`features/chat/components/pinned-bar.tsx`) below `ChatHeader`.                                                              | "pin header", "announcement bar" |
 | **Composer**       | Bottom message input bar (`features/chat/components/composer.tsx`) with reply preview, link preview, sticker picker, and attachment upload.                    | "input box", "message bar"       |
 
-## Voice and call domain
+## Call domain
 
 | Term                 | Definition                                                                                                                                            | Avoid                         |
 | :------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------- |
@@ -79,7 +79,7 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 | **NetEq Buffer**     | Adaptive jitter buffer decoding 20/40/60 ms Opus packets into a 1920-sample scratch buffer and draining 20 ms (`320`-sample) ticks via `carry_pcm`.   | "ring buffer", "audio queue"  |
 | **Network Handover** | P2P-to-Relay failover sequence (`0x7f kind=5 subCmd=2` + `REQ_FORWARD subCmd=2` + `CHANGE_ADDRESS cmd=14`) triggered on local IPv4 route change.      | "reconnect", "ICE restart"    |
 
-## Business and catalog domain
+## Catalog domain
 
 | Term                   | Definition                                                                                                                                                         | Avoid                              |
 | :--------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------- |

@@ -3,6 +3,7 @@ pub use db::PrivateTempDir;
 mod hydration;
 mod migrations;
 
+pub mod export;
 pub mod importer;
 pub mod messages;
 pub mod models;

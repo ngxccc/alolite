@@ -5,6 +5,7 @@ use crate::session::Session;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ApiDomain {
+    AExtra,
     AiFeatures,
     Alias,
     Auth,
@@ -17,6 +18,8 @@ pub enum ApiDomain {
     ChatE2ee,
     ChatE2eeGroup,
     CloudApi,
+    CloudFamilyApi,
+    Consent,
     Conversation,
     EmojiStatus,
     FallbackLp,
@@ -29,11 +32,13 @@ pub enum ApiDomain {
     GroupCloud,
     GroupPoll,
     Label,
+    Maintenance,
     MediaStore,
     MediaStoreSend2Me,
     Photo,
     PhotoOriginal,
     Profile,
+    PushAction,
     QrCode,
     QuickMessage,
     Reaction,
@@ -48,6 +53,7 @@ pub enum ApiDomain {
 impl ApiDomain {
     pub const fn service_key(self) -> &'static str {
         match self {
+            Self::AExtra => "aext",
             Self::AiFeatures => "ai_features",
             Self::Alias => "alias",
             Self::Auth => "auth",
@@ -60,6 +66,8 @@ impl ApiDomain {
             Self::ChatE2ee => "chat_e2e",
             Self::ChatE2eeGroup => "group_e2e",
             Self::CloudApi => "zcloud",
+            Self::CloudFamilyApi => "zfamily",
+            Self::Consent => "consent",
             Self::Conversation => "conversation",
             Self::EmojiStatus => "emoji_stt",
             Self::FallbackLp => "fallback_LP",
@@ -72,11 +80,13 @@ impl ApiDomain {
             Self::GroupCloud => "group_cloud_message",
             Self::GroupPoll => "group_poll",
             Self::Label => "label",
+            Self::Maintenance => "maintenance",
             Self::MediaStore => "media_store",
             Self::MediaStoreSend2Me => "media_store_send2me",
             Self::Photo => "up_file",
             Self::PhotoOriginal => "zcloud_up_file",
             Self::Profile => "profile",
+            Self::PushAction => "push_act",
             Self::QrCode => "qr_code",
             Self::QuickMessage => "quick_message",
             Self::Reaction => "reaction",
@@ -91,6 +101,7 @@ impl ApiDomain {
 
     pub fn from_service_key(key: &str) -> Option<Self> {
         Some(match key {
+            "aext" => Self::AExtra,
             "ai_features" => Self::AiFeatures,
             "alias" => Self::Alias,
             "auth" | "wpa_chat" => Self::Auth,
@@ -103,6 +114,8 @@ impl ApiDomain {
             "chat_e2e" => Self::ChatE2ee,
             "group_e2e" => Self::ChatE2eeGroup,
             "zcloud" => Self::CloudApi,
+            "zfamily" => Self::CloudFamilyApi,
+            "consent" => Self::Consent,
             "conversation" | "convers_api" => Self::Conversation,
             "emoji_stt" | "emoji_status" => Self::EmojiStatus,
             "fallback_LP" => Self::FallbackLp,
@@ -115,11 +128,13 @@ impl ApiDomain {
             "group_cloud_message" | "cloud_msg" => Self::GroupCloud,
             "group_poll" => Self::GroupPoll,
             "label" => Self::Label,
+            "maintenance" => Self::Maintenance,
             "media_store" => Self::MediaStore,
             "media_store_send2me" => Self::MediaStoreSend2Me,
             "up_file" => Self::Photo,
             "zcloud_up_file" => Self::PhotoOriginal,
             "profile" => Self::Profile,
+            "push_act" => Self::PushAction,
             "qr_code" => Self::QrCode,
             "quick_message" => Self::QuickMessage,
             "reaction" => Self::Reaction,
@@ -171,7 +186,7 @@ impl CommandSpec {
 }
 
 mod http_table;
-pub use http_table::COMMAND_REGISTRY;
+pub use http_table::{COMMAND_COLLISIONS, COMMAND_REGISTRY};
 
 pub fn lookup_command(id: u32) -> Option<CommandSpec> {
     COMMAND_REGISTRY
@@ -180,9 +195,22 @@ pub fn lookup_command(id: u32) -> Option<CommandSpec> {
         .map(|idx| COMMAND_REGISTRY[idx])
 }
 
+/// Returns the primary command plus any colliding cross-namespace entries sharing `id`.
+pub fn lookup_commands(id: u32) -> Vec<CommandSpec> {
+    let mut out: Vec<CommandSpec> = lookup_command(id).into_iter().collect();
+    out.extend(
+        COMMAND_COLLISIONS
+            .iter()
+            .copied()
+            .filter(|spec| spec.id == id),
+    );
+    out
+}
+
 pub fn lookup_command_by_path(path: &str) -> Option<CommandSpec> {
     COMMAND_REGISTRY
         .iter()
+        .chain(COMMAND_COLLISIONS.iter())
         .copied()
         .find(|spec| spec.path == path)
 }
@@ -209,6 +237,18 @@ pub mod auth {
     pub const SETTING_ME: CommandSpec = CommandSpec::new(12113, ApiDomain::Auth, "/api/setting/me");
     pub const UPDATE_2FA: CommandSpec =
         CommandSpec::new(12066, ApiDomain::Auth, "/api/update/setting/2FA");
+    pub const MIGRATE_SS: CommandSpec =
+        CommandSpec::new(12602, ApiDomain::Auth, "/api/login/migrateSS");
+    pub const LOG_OUT_V2: CommandSpec =
+        CommandSpec::new(12743, ApiDomain::Auth, "/api/v2/login/logOut");
+    pub const SESSION_KICKOUT_INFO: CommandSpec =
+        CommandSpec::new(15300, ApiDomain::AExtra, "/api/session/kickout-info");
+    pub const RENEW_SESSION: CommandSpec =
+        CommandSpec::new(15301, ApiDomain::AExtra, "/api/exta/rnw");
+    pub const DEVICES_LINKED: CommandSpec =
+        CommandSpec::new(15302, ApiDomain::AExtra, "/api/devices/linked");
+    pub const SURVEY_IAP_NPS: CommandSpec =
+        CommandSpec::new(1201, ApiDomain::Consent, "/api/survey/iap/nps");
 }
 
 pub mod sync {
@@ -287,6 +327,8 @@ pub mod message {
         CommandSpec::new(12400, ApiDomain::File, "/api/message/scanurl");
     pub const UPLOAD_PHOTO: CommandSpec =
         CommandSpec::new(12651, ApiDomain::Photo, "/api/message/upload/photo");
+    pub const SUBTAB_SEEN: CommandSpec =
+        CommandSpec::new(16214, ApiDomain::Chat, "/api/subtab/seen");
 }
 
 pub mod group {
@@ -376,6 +418,8 @@ pub mod cloud {
     pub const PC_DL: CommandSpec = CommandSpec::new(12509, ApiDomain::GroupCloud, "/api/cm/pc/dl");
 }
 
+pub mod cloud_media;
+
 pub mod conv {
     use super::{ApiDomain, CommandSpec};
 
@@ -418,6 +462,16 @@ pub mod conv {
         CommandSpec::new(12076, ApiDomain::Label, "/api/archivedchat/list");
     pub const ARCHIVED_UPDATE: CommandSpec =
         CommandSpec::new(12077, ApiDomain::Label, "/api/archivedchat/update");
+    pub const BLOCK_SHARING_GET: CommandSpec = CommandSpec::new(
+        12178,
+        ApiDomain::Conversation,
+        "/api/conv/blocksharing/getConvers",
+    );
+    pub const BLOCK_SHARING_UPDATE: CommandSpec = CommandSpec::new(
+        12179,
+        ApiDomain::Conversation,
+        "/api/conv/blocksharing/updateConvers",
+    );
 }
 
 pub mod e2ee {
@@ -693,6 +747,18 @@ pub mod voice_call {
         CommandSpec::new(11311, ApiDomain::VoiceCall, "/api/voicecall/logendcall");
     pub const CONF: CommandSpec =
         CommandSpec::new(12006, ApiDomain::VoiceCall, "/api/voicecall/conf");
+    pub const GROUP_JOIN: CommandSpec =
+        CommandSpec::new(12043, ApiDomain::VoiceCall, "/api/voicecall/group/join");
+    pub const GROUP_SHARE_SCREEN: CommandSpec = CommandSpec::new(
+        12044,
+        ApiDomain::VoiceCall,
+        "/api/voicecall/group/sharescreen",
+    );
+    pub const REQUEST_SHARE_SCREEN: CommandSpec = CommandSpec::new(
+        12064,
+        ApiDomain::VoiceCall,
+        "/api/voicecall/requestsharescreen",
+    );
 }
 
 pub mod auto_reply {
@@ -868,7 +934,7 @@ mod tests {
 
     #[test]
     fn command_registry_is_strictly_sorted_unique_and_lookup_consistent() {
-        assert_eq!(COMMAND_REGISTRY.len(), 437);
+        assert_eq!(COMMAND_REGISTRY.len(), 469);
         for pair in COMMAND_REGISTRY.windows(2) {
             assert!(
                 pair[0].id < pair[1].id,
@@ -892,6 +958,25 @@ mod tests {
                 "every ApiDomain must resolve a fallback host in endpoints.rs: {:?} ({key})",
                 spec.domain
             );
+        }
+        for &spec in COMMAND_COLLISIONS {
+            assert!(
+                spec.path.starts_with('/'),
+                "colliding command {} path must start with '/': {}",
+                spec.id,
+                spec.path
+            );
+            let primary = lookup_command(spec.id).unwrap_or_else(|| {
+                panic!(
+                    "COMMAND_COLLISIONS entry {} ({}) must collide with a primary entry",
+                    spec.id, spec.path
+                )
+            });
+            assert_ne!(primary.path, spec.path);
+            assert_eq!(lookup_command_by_path(spec.path), Some(spec));
+            let key = spec.domain.service_key();
+            assert_eq!(ApiDomain::from_service_key(key), Some(spec.domain));
+            assert!(spec.domain.fallback_host().is_some());
         }
     }
 
@@ -977,9 +1062,54 @@ mod tests {
             personal_board::ONEONE_REMOVE,
             personal_board::ONEONE_LIST,
             personal_board::TODO_VERIFY,
+            voice_call::GROUP_JOIN,
+            voice_call::GROUP_SHARE_SCREEN,
+            voice_call::REQUEST_SHARE_SCREEN,
+            cloud_media::VERIFY,
+            cloud_media::GET_VIEWER_KEY,
+            cloud_media::RESET_ZCLOUD,
+            cloud_media::SUBMIT_MEDIA_EXT_INFO,
+            cloud_media::SUBMIT_ERROR_INFO,
+            cloud_media::SUBMIT_ONBOARDING_INFO,
+            cloud_media::GET_MYCLOUD_USAGE,
+            cloud_media::GET_USAGE_V2,
+            cloud_media::SUBMIT_VERIFY_ACTION,
+            cloud_media::GET_UPLOAD_URL,
+            cloud_media::MIGRATE_RECENT,
+            cloud_media::CLOUD_INFO,
+            cloud_media::QOS_ALL_QUEUE,
+            cloud_media::CLOUD_SETTINGS,
+            cloud_media::FAMILY_PROFILE,
+            cloud_media::FAMILY_USAGE,
+            cloud_media::FAMILY_VIEWER_KEY,
+            cloud_media::CANCEL_SUBSCRIPTION,
+            cloud_media::VERIFY_V2,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }
+        assert_eq!(lookup_command(12743), Some(auth::LOG_OUT_V2));
+        assert_eq!(
+            ApiDomain::from_service_key("maintenance"),
+            Some(ApiDomain::Maintenance)
+        );
+        assert_eq!(
+            ApiDomain::Maintenance.fallback_host(),
+            Some("https://maint.chat.zalo.me")
+        );
+        // push_act resolves dynamically from service_map_v3; upstream defines no static fallback URL.
+        assert_eq!(
+            ApiDomain::from_service_key("push_act"),
+            Some(ApiDomain::PushAction)
+        );
+        assert_eq!(ApiDomain::PushAction.service_key(), "push_act");
+        assert_eq!(
+            lookup_command_by_path(cloud_media::DOWNLOAD_URL.path),
+            Some(cloud_media::DOWNLOAD_URL)
+        );
+        assert_eq!(
+            lookup_commands(12743),
+            vec![auth::LOG_OUT_V2, cloud_media::DOWNLOAD_URL]
+        );
         assert_eq!(
             lookup_command_by_path("/api/preloadconvers/get-last-msgs"),
             Some(conv::PRELOAD_GET_LAST_MSGS)
