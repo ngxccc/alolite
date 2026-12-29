@@ -9,7 +9,7 @@
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -52,6 +52,86 @@ pub fn is_vaapi_h264_available() -> bool {
         return false;
     }
     probe_linux_vaapi().backend == VideoAccelBackend::Vaapi && has_ffmpeg_binary()
+}
+
+#[inline]
+fn pack_dims(width: u32, height: u32) -> u64 {
+    (u64::from(width) << 32) | u64::from(height)
+}
+
+#[inline]
+fn unpack_dims(packed: u64) -> (u32, u32) {
+    let width = u32::try_from(packed >> 32).unwrap_or(0);
+    let height = u32::try_from(packed & 0xffff_ffff).unwrap_or(0);
+    (width, height)
+}
+
+/// Builds a 1-frame `ffmpeg` probe command verifying `h264_vaapi` encode works on `render_node`.
+#[must_use]
+pub fn build_vaapi_encoder_probe_args(render_node: &Path) -> Vec<String> {
+    let node = render_node.to_string_lossy().into_owned();
+    vec![
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-f".to_owned(),
+        "lavfi".to_owned(),
+        "-i".to_owned(),
+        "color=c=black:s=64x64:d=0.05".to_owned(),
+        "-r".to_owned(),
+        "30".to_owned(),
+        "-vaapi_device".to_owned(),
+        node,
+        "-vf".to_owned(),
+        "format=nv12,hwupload".to_owned(),
+        "-c:v".to_owned(),
+        "h264_vaapi".to_owned(),
+        "-frames:v".to_owned(),
+        "1".to_owned(),
+        "-f".to_owned(),
+        "null".to_owned(),
+        "-".to_owned(),
+    ]
+}
+
+/// Builds a 1-frame `ffmpeg` probe command verifying VAAPI device initialization on `render_node`.
+#[must_use]
+pub fn build_vaapi_decoder_probe_args(render_node: &Path) -> Vec<String> {
+    let node = render_node.to_string_lossy().into_owned();
+    vec![
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-init_hw_device".to_owned(),
+        format!("vaapi=va:{node}"),
+        "-f".to_owned(),
+        "lavfi".to_owned(),
+        "-i".to_owned(),
+        "nullsrc=s=64x64:d=0.04".to_owned(),
+        "-frames:v".to_owned(),
+        "1".to_owned(),
+        "-f".to_owned(),
+        "null".to_owned(),
+        "-".to_owned(),
+    ]
+}
+
+fn verify_ffmpeg_probe(args: &[String], label: &str) -> Result<()> {
+    let output = Command::new("ffmpeg")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        if detail.is_empty() {
+            bail!("{label} failed with status {}", output.status);
+        }
+        bail!("{label} failed: {detail}");
+    }
+    Ok(())
 }
 
 /// Builds `ffmpeg` CLI arguments for raw I420 -> H.264 VAAPI Annex-B encoding.
@@ -236,6 +316,10 @@ impl VaapiH264Encoder {
         if !has_ffmpeg_binary() {
             bail!("ffmpeg binary not found in PATH for Linux VAAPI encoder");
         }
+        verify_ffmpeg_probe(
+            &build_vaapi_encoder_probe_args(&render_node),
+            "ffmpeg h264_vaapi encoder probe",
+        )?;
 
         let args = build_vaapi_encoder_args(&render_node, width, height, bitrate_bps, fps);
         let mut child = Command::new("ffmpeg")
@@ -381,7 +465,7 @@ impl VideoEncoderBackend for VaapiH264Encoder {
 pub struct VaapiH264Decoder {
     stdin: Option<ChildStdin>,
     rx: Receiver<I420Frame>,
-    dims: Arc<(AtomicU32, AtomicU32)>,
+    dims: Arc<AtomicU64>,
     stop_flag: Arc<AtomicBool>,
     child: Arc<Mutex<Option<Child>>>,
     reader_thread: Option<JoinHandle<()>>,
@@ -402,6 +486,10 @@ impl VaapiH264Decoder {
         if !has_ffmpeg_binary() {
             bail!("ffmpeg binary not found in PATH for Linux VAAPI decoder");
         }
+        verify_ffmpeg_probe(
+            &build_vaapi_decoder_probe_args(&render_node),
+            "ffmpeg vaapi decoder probe",
+        )?;
 
         let args = build_vaapi_decoder_args(&render_node);
         let mut child = Command::new("ffmpeg")
@@ -440,7 +528,7 @@ impl VaapiH264Decoder {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop_flag);
-        let dims = Arc::new((AtomicU32::new(0), AtomicU32::new(0)));
+        let dims = Arc::new(AtomicU64::new(0));
         let dims_clone = Arc::clone(&dims);
         let child_shared = Arc::new(Mutex::new(Some(child)));
         let (tx, rx) = mpsc::sync_channel::<I420Frame>(4);
@@ -452,8 +540,7 @@ impl VaapiH264Decoder {
                 let _guard = thread_guard;
                 let mut frame_index: u64 = 0;
                 while !stop_clone.load(Ordering::Acquire) {
-                    let w = dims_clone.0.load(Ordering::Acquire);
-                    let h = dims_clone.1.load(Ordering::Acquire);
+                    let (w, h) = unpack_dims(dims_clone.load(Ordering::Acquire));
                     if w == 0 || h == 0 {
                         std::thread::sleep(Duration::from_millis(2));
                         continue;
@@ -511,8 +598,7 @@ impl VideoDecoderBackend for VaapiH264Decoder {
         }
         if let Some((w, h)) = nal_units(annex_b).into_iter().find_map(sps_size) {
             if w > 0 && h > 0 && w.is_multiple_of(2) && h.is_multiple_of(2) {
-                self.dims.0.store(w, Ordering::Release);
-                self.dims.1.store(h, Ordering::Release);
+                self.dims.store(pack_dims(w, h), Ordering::Release);
             }
         }
         let Some(stdin) = self.stdin.as_mut() else {
@@ -586,5 +672,25 @@ mod tests {
         assert!(!parse_disable_flag("0"));
         assert!(!parse_disable_flag("false"));
         assert!(!parse_disable_flag(""));
+    }
+
+    #[test]
+    fn packed_dims_roundtrip_without_tearing() {
+        assert_eq!(unpack_dims(pack_dims(1920, 1080)), (1920, 1080));
+        assert_eq!(unpack_dims(pack_dims(640, 360)), (640, 360));
+        assert_eq!(unpack_dims(pack_dims(0, 0)), (0, 0));
+    }
+
+    #[test]
+    fn probe_args_target_expected_render_node_and_null_sink() {
+        let node = PathBuf::from("/dev/dri/renderD128");
+        let enc_probe = build_vaapi_encoder_probe_args(&node);
+        assert!(enc_probe.contains(&"h264_vaapi".to_owned()));
+        assert!(enc_probe.contains(&"/dev/dri/renderD128".to_owned()));
+        assert!(enc_probe.contains(&"null".to_owned()));
+
+        let dec_probe = build_vaapi_decoder_probe_args(&node);
+        assert!(dec_probe.contains(&"vaapi=va:/dev/dri/renderD128".to_owned()));
+        assert!(dec_probe.contains(&"null".to_owned()));
     }
 }
