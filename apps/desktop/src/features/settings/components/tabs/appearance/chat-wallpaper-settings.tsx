@@ -9,6 +9,7 @@ import { cn } from "cn";
 import {
   DEFAULT_WALLPAPER_DIMMER_PCT,
   MAX_WALLPAPER_DIMMER_PCT,
+  MAX_WALLPAPER_IMAGE_BYTES,
   MIN_WALLPAPER_DIMMER_PCT,
   WALLPAPER_PRESETS,
 } from "@/shared/utils/chat-wallpaper.constants";
@@ -20,38 +21,46 @@ import {
 } from "@/shared/utils/chat-wallpaper";
 import { SectionHeading, SettingCard } from "../../primitives";
 
-const MAX_LOCAL_IMAGE_BYTES = 4 * 1024 * 1024;
-
 export function ChatWallpaperSettings() {
   const showToast = useUIStore((s) => s.showToast);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [store, setStore] = useState(() => loadWallpaperStore());
   const globalCfg = store.global;
 
-  const updateGlobal = (patch: Partial<typeof globalCfg>) => {
-    const next = {
+  const persistStore = (next: typeof store): boolean => {
+    const saved = saveWallpaperStore(next);
+    if (!saved) {
+      showToast("Không thể lưu hình nền (có thể vượt quá dung lượng bộ nhớ cục bộ).", "error");
+      return false;
+    }
+    setStore(next);
+    return true;
+  };
+
+  const updateGlobal = (patch: Partial<typeof globalCfg>): boolean => {
+    return persistStore({
       ...store,
       global: { ...store.global, ...patch },
-    };
-    setStore(next);
-    saveWallpaperStore(next);
+    });
   };
 
   const handleFileSelected = (file: File | undefined) => {
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      showToast("Vui lòng chọn tệp hình ảnh hợp lệ.", "error");
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
+      showToast("Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP, GIF).", "error");
       return;
     }
-    if (file.size > MAX_LOCAL_IMAGE_BYTES) {
-      showToast("Ảnh nền quá lớn (tối đa 4 MB).", "error");
+    if (file.size > MAX_WALLPAPER_IMAGE_BYTES) {
+      showToast("Ảnh nền quá lớn (tối đa 2 MB).", "error");
       return;
     }
     const reader = new FileReader();
     reader.addEventListener("load", () => {
       if (typeof reader.result === "string") {
-        updateGlobal({ customImageUrl: reader.result, presetId: "default" });
-        showToast("Đã cập nhật ảnh nền cuộc trò chuyện.", "success");
+        const ok = updateGlobal({ customImageUrl: reader.result, presetId: "default" });
+        if (ok) {
+          showToast("Đã cập nhật ảnh nền cuộc trò chuyện.", "success");
+        }
       }
     });
     reader.addEventListener("error", () => {
@@ -76,9 +85,7 @@ export function ChatWallpaperSettings() {
             size="sm"
             disabled={isDefault}
             onClick={() => {
-              const next = { ...store, global: defaultWallpaperConfig() };
-              setStore(next);
-              saveWallpaperStore(next);
+              persistStore({ ...store, global: defaultWallpaperConfig() });
             }}
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -127,7 +134,7 @@ export function ChatWallpaperSettings() {
                 ref={fileInputRef}
                 id="chat-wallpaper-file"
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp"
                 className="sr-only"
                 onChange={(e) => {
                   handleFileSelected(e.target.files?.[0]);

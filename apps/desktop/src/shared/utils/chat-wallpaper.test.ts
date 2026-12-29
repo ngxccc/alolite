@@ -24,12 +24,15 @@ describe("chat-wallpaper (#333)", () => {
     expect(isSafeWallpaperImageUrl("https://example.com/bg.jpg")).toBe(true);
     expect(isSafeWallpaperImageUrl("asset://localhost/bg.png")).toBe(true);
     expect(isSafeWallpaperImageUrl("data:image/png;base64,abc")).toBe(true);
+    expect(isSafeWallpaperImageUrl("data:image/svg+xml;base64,abc")).toBe(false);
+    expect(isSafeWallpaperImageUrl("asset://evil.com/bg.png")).toBe(false);
+    expect(isSafeWallpaperImageUrl("asset://localhost/../etc/passwd")).toBe(false);
     expect(isSafeWallpaperImageUrl("javascript:alert(1)")).toBe(false);
     expect(isSafeWallpaperImageUrl("")).toBe(false);
     expect(isSafeWallpaperImageUrl(null)).toBe(false);
   });
 
-  it("prefers per-thread override over global default wallpaper", () => {
+  it("prefers per-thread override over global default wallpaper and ignores prototype keys", () => {
     const store = {
       global: { presetId: "ocean", dimmerPercent: 30, customImageUrl: null },
       byThread: {
@@ -38,6 +41,8 @@ describe("chat-wallpaper (#333)", () => {
     };
     expect(resolveWallpaperForThread(store, "t1").presetId).toBe("sunset");
     expect(resolveWallpaperForThread(store, "t2").presetId).toBe("ocean");
+    expect(resolveWallpaperForThread(store, "__proto__").presetId).toBe("ocean");
+    expect(resolveWallpaperForThread(store, "constructor").presetId).toBe("ocean");
     expect(resolveWallpaperForThread(store, null).presetId).toBe("ocean");
   });
 

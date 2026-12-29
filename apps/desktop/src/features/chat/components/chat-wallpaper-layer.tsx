@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { cn } from "cn";
 import {
   getWallpaperPresetClassName,
+  isSafeWallpaperImageUrl,
   loadWallpaperStore,
   resolveWallpaperForThread,
   subscribeWallpaperChanges,
@@ -26,8 +27,12 @@ export function ChatWallpaperLayer({ threadId, peerAvatarUrl }: ChatWallpaperLay
   const config = resolveWallpaperForThread(store, threadId);
   const activeCustomUrl =
     config.customImageUrl && config.customImageUrl !== failedUrl ? config.customImageUrl : null;
+  const activeAvatarUrl =
+    peerAvatarUrl && peerAvatarUrl !== failedUrl && isSafeWallpaperImageUrl(peerAvatarUrl)
+      ? peerAvatarUrl
+      : null;
   const showAvatarBlur =
-    !activeCustomUrl && config.presetId === "avatar_blur" && Boolean(peerAvatarUrl);
+    !activeCustomUrl && config.presetId === "avatar_blur" && Boolean(activeAvatarUrl);
   const showPreset = !activeCustomUrl && !showAvatarBlur && config.presetId !== "default";
 
   if (!activeCustomUrl && !showAvatarBlur && !showPreset) {
@@ -44,11 +49,11 @@ export function ChatWallpaperLayer({ threadId, peerAvatarUrl }: ChatWallpaperLay
           className="h-full w-full object-cover"
         />
       ) : null}
-      {showAvatarBlur && peerAvatarUrl ? (
+      {showAvatarBlur && activeAvatarUrl ? (
         <img
-          src={peerAvatarUrl}
+          src={activeAvatarUrl}
           alt=""
-          onError={() => setFailedUrl(peerAvatarUrl)}
+          onError={() => setFailedUrl(activeAvatarUrl)}
           className="h-full w-full scale-110 object-cover blur-2xl"
         />
       ) : null}

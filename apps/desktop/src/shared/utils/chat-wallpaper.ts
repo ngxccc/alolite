@@ -36,17 +36,31 @@ export function clampWallpaperDimmer(value: unknown): number {
   );
 }
 
+const SAFE_DATA_IMAGE_PREFIX = /^data:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp);base64,/i;
+const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export function isSafeWallpaperImageUrl(url: unknown): url is string {
   if (typeof url !== "string") return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  return (
-    trimmed.startsWith("data:image/") ||
-    trimmed.startsWith("blob:") ||
-    trimmed.startsWith("asset:") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("http://")
-  );
+  if (SAFE_DATA_IMAGE_PREFIX.test(trimmed)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return Boolean(parsed.hostname);
+    }
+    if (parsed.protocol === "blob:") {
+      return true;
+    }
+    if (parsed.protocol === "asset:") {
+      return !trimmed.includes("..") && parsed.hostname === "localhost";
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function defaultWallpaperConfig(): ChatWallpaperConfig {
@@ -85,6 +99,7 @@ export function loadWallpaperStore(): ChatWallpaperStore {
     const byThread: Record<string, ChatWallpaperConfig> = {};
     if (record.byThread && typeof record.byThread === "object") {
       for (const [id, cfg] of Object.entries(record.byThread as Record<string, unknown>)) {
+        if (FORBIDDEN_RECORD_KEYS.has(id)) continue;
         byThread[id] = sanitizeConfig(cfg);
       }
     }
@@ -97,14 +112,14 @@ export function loadWallpaperStore(): ChatWallpaperStore {
   }
 }
 
-export function saveWallpaperStore(store: ChatWallpaperStore): void {
+export function saveWallpaperStore(store: ChatWallpaperStore): boolean {
   try {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(WALLPAPER_STORAGE_KEY, JSON.stringify(store));
-      window.dispatchEvent(new CustomEvent(WALLPAPER_CHANGED_EVENT));
-    }
+    if (typeof window === "undefined") return false;
+    window.localStorage.setItem(WALLPAPER_STORAGE_KEY, JSON.stringify(store));
+    window.dispatchEvent(new CustomEvent(WALLPAPER_CHANGED_EVENT));
+    return true;
   } catch {
-    // Ignore storage quota or sandbox errors; caller retains in-memory state.
+    return false;
   }
 }
 
@@ -112,7 +127,11 @@ export function resolveWallpaperForThread(
   store: ChatWallpaperStore,
   threadId?: string | null,
 ): ChatWallpaperConfig {
-  if (threadId) {
+  if (
+    threadId &&
+    !FORBIDDEN_RECORD_KEYS.has(threadId) &&
+    Object.prototype.hasOwnProperty.call(store.byThread, threadId)
+  ) {
     const override = store.byThread[threadId];
     if (override) {
       return override;
