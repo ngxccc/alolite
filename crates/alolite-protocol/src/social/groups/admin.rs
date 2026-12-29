@@ -134,9 +134,17 @@ pub fn parse_pending_members(payload: &Value) -> Vec<PendingGroupMember> {
         .collect()
 }
 
+fn require_group_id(group_id: &str) -> Result<()> {
+    if strip_group_prefix(group_id).trim().is_empty() {
+        anyhow::bail!("Group ID must not be empty");
+    }
+    Ok(())
+}
+
 /// Fetches the current invite link status for a group.
 pub async fn get_group_invite_link(s: &Session, group_id: &str) -> Result<GroupInviteLink> {
     require_login(s)?;
+    require_group_id(group_id)?;
     let params = build_group_link_params(group_id, &s.imei);
     let dec = s
         .api_get(registry::group::LINK_DETAIL, Some(&params))
@@ -148,6 +156,7 @@ pub async fn get_group_invite_link(s: &Session, group_id: &str) -> Result<GroupI
 /// Enables or resets the invite link for a group and returns the new link.
 pub async fn enable_group_invite_link(s: &Session, group_id: &str) -> Result<GroupInviteLink> {
     require_login(s)?;
+    require_group_id(group_id)?;
     let params = build_group_link_params(group_id, &s.imei);
     let dec = s.api_get(registry::group::LINK_NEW, Some(&params)).await?;
     check_group_api_error(&dec, "Enable/reset group invite link failed")?;
@@ -157,6 +166,7 @@ pub async fn enable_group_invite_link(s: &Session, group_id: &str) -> Result<Gro
 /// Disables the active invite link for a group.
 pub async fn disable_group_invite_link(s: &Session, group_id: &str) -> Result<()> {
     require_login(s)?;
+    require_group_id(group_id)?;
     let params = build_group_link_params(group_id, &s.imei);
     let dec = s
         .api_get(registry::group::LINK_DISABLE, Some(&params))
@@ -170,6 +180,7 @@ pub async fn list_pending_group_members(
     group_id: &str,
 ) -> Result<Vec<PendingGroupMember>> {
     require_login(s)?;
+    require_group_id(group_id)?;
     let params = build_pending_members_list_params(group_id, &s.imei);
     let dec = s
         .api_get(registry::group::PENDING_LIST, Some(&params))
@@ -186,6 +197,7 @@ pub async fn review_pending_group_members(
     approve: bool,
 ) -> Result<()> {
     require_login(s)?;
+    require_group_id(group_id)?;
     let params = build_review_pending_members_params(group_id, member_ids, approve, &s.imei);
     let members_non_empty = params["members"]
         .as_array()
