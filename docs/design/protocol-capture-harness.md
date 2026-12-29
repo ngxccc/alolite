@@ -40,6 +40,52 @@ bun run harness:decode -- \
 
 Use this workflow for features only available on the desktop client (Zalo PC), including 1:1 calls, group calls, and group screen-share signaling (`call` / `group-call`), without modifying or unpacking the desktop application.
 
+### Windows (PowerShell)
+
+1. Install `mitmproxy` (if not installed):
+
+```powershell
+winget install mitmproxy.mitmproxy
+```
+
+2. Start `mitmdump` from the repository root (PowerShell syntax for environment variables):
+
+```powershell
+$env:CAPTURE_OUT = "temp\protocol-capture.jsonl"
+mitmdump -q -s scripts\protocol-harness\mitm_capture.py
+```
+
+3. Trust the local `mitmproxy` root CA certificate (generated on first run under `%USERPROFILE%\.mitmproxy\`):
+
+```powershell
+certutil -addstore -user Root "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer"
+```
+
+(You can also double-click `mitmproxy-ca-cert.cer` -> **Install Certificate** -> **Current User** -> **Trusted Root Certification Authorities**.)
+
+4. Fully quit Zalo PC (including the system tray icon), then launch it routed through the local proxy:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Zalo\Zalo.exe" --proxy-server=http://127.0.0.1:8080
+```
+
+(If your install path differs, check the shortcut target or enable **Settings -> Network & internet -> Proxy -> Manual proxy setup** with `127.0.0.1` port `8080`.)
+
+5. Reproduce the target flow (for example, starting and stopping a group screen share), then stop `mitmdump` with `Ctrl+C`.
+6. Decode, redact, and extract schemas locally (or copy `temp\protocol-capture.jsonl` to your dev machine):
+
+```powershell
+bun run harness:decode -- `
+  --input temp\protocol-capture.jsonl `
+  --session path\to\session.json `
+  --domain group-call `
+  --anonymize-ids `
+  --schema `
+  --out temp\group-call-schema.json
+```
+
+### Linux
+
 1. Start `mitmdump` with the repo addon (default output is `temp/protocol-capture.jsonl`, default path filter is `/api/`):
 
 ```bash
@@ -47,16 +93,19 @@ CAPTURE_OUT=temp/protocol-capture.jsonl \
   mitmdump -q -s scripts/protocol-harness/mitm_capture.py
 ```
 
-2. Trust the local `mitmproxy` root CA certificate in your OS trust store (for example, `sudo trust anchor ~/.mitmproxy/mitmproxy-ca-cert.pem` on Linux or installing `mitmproxy-ca-cert.cer` in the Windows User Root store).
-3. Launch the desktop client routed through the local proxy — either by enabling your OS system proxy (`127.0.0.1:8080`) or by passing Chromium's proxy flag when starting the app:
+2. Trust the local `mitmproxy` root CA certificate in your OS trust store:
 
 ```bash
-# Adjust the executable path to your local install
+sudo trust anchor ~/.mitmproxy/mitmproxy-ca-cert.pem
+```
+
+3. Launch the desktop client routed through the local proxy (`127.0.0.1:8080`):
+
+```bash
 <zalo-desktop-executable> --proxy-server=http://127.0.0.1:8080
 ```
 
-4. Reproduce the target flow (for example, starting and stopping a group screen share), then stop `mitmdump`.
-5. Decode, redact, and extract schemas locally:
+4. Reproduce the target flow, stop `mitmdump`, then decode and extract schemas:
 
 ```bash
 bun run harness:decode -- \
