@@ -22,12 +22,13 @@ export interface RegistryIndex {
 
 export const DOMAIN_PRESETS: Record<string, readonly string[]> = {
   all: [],
-  auth: ["Auth", "AExtra", "QrCode", "Zwid"],
+  auth: ["Auth", "AExtra", "QrCode", "Zwid", "Maintenance"],
   chat: [
     "Chat",
     "ChatE2ee",
     "ChatE2eeGroup",
     "Conversation",
+    "PushAction",
     "Reaction",
     "QuickMessage",
     "ZInstantMsg",

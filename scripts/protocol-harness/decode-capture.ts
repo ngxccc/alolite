@@ -406,19 +406,18 @@ export function decodeHar(harJson: unknown, options: DecodeOptions): CaptureEntr
         status?: number;
         content?: { text?: string; encoding?: string };
       };
-      _webSocketMessages?: Array<{
-        type?: "send" | "receive";
-        time?: number;
-        opcode?: number;
-        data?: string;
-      }>;
     };
 
     const url = entry.request?.url ?? "";
     const { originUrl, path, queryStr } = safeOriginPath(url);
 
-    if (Array.isArray(entry._webSocketMessages) && entry._webSocketMessages.length > 0) {
-      for (const msg of entry._webSocketMessages) {
+    // HAR 1.2 WebSocket extension field emitted by Chromium DevTools.
+    const rawEntry = entry as Record<string, unknown>;
+    const wsMessages = rawEntry["_webSocketMessages"] as
+      | Array<{ type?: "send" | "receive"; time?: number; opcode?: number; data?: string }>
+      | undefined;
+    if (Array.isArray(wsMessages) && wsMessages.length > 0) {
+      for (const msg of wsMessages) {
         const isBinary = msg.opcode === 2;
         const wsFrame = decodeWsPayload(options.key, msg.data ?? "", isBinary);
         if (shouldKeepWs(path, wsFrame, domainSelection, filterText, filterRe)) {
@@ -588,7 +587,7 @@ function mergeSchemas(a: unknown, b: unknown): unknown {
   }
 
   const parts = new Set([String(a), String(b)].flatMap((item) => item.split(" | ")));
-  return [...parts].sort().join(" | ");
+  return [...parts].toSorted().join(" | ");
 }
 
 export function summarizeSchemas(entries: CaptureEntry[]): EndpointSchemaSummary[] {
@@ -645,7 +644,7 @@ export function summarizeSchemas(entries: CaptureEntry[]): EndpointSchemaSummary
     byKey.set(key, existing);
   }
 
-  return [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key));
+  return [...byKey.values()].toSorted((a, b) => a.key.localeCompare(b.key));
 }
 
 function loadKeyFromSessionFile(sessionPath: string): string {

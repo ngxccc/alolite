@@ -9,6 +9,7 @@ import {
   parseWasmExports,
   renderMarkdownReport,
   runExtract,
+  scanIpcGlobals,
 } from "./extract-bundle.ts";
 import { parseHttpTableSource } from "./registry.ts";
 import {
@@ -446,5 +447,75 @@ describe("protocol-harness extract-bundle", () => {
     ).toBe("res-download-pc-te-vnso-tt-59.zadn.vn");
     expect(() => assertAllowedDownloadUrl("http://zalo.me/file.exe")).toThrow(/non-HTTPS/);
     expect(() => assertAllowedDownloadUrl("https://evil.example/file.exe")).toThrow(/untrusted/);
+  });
+
+  test("attaches enum wrapper methods, local label constants, and scans preload IPC globals", () => {
+    const bundle = `
+      "1LoH":function(e,t,n){
+        const i={};
+        let o=function(e){
+          return e[e.verify=12740]="verify",e[e.download_url=12743]="download_url",e[e.submit_media_ext_info=12745]="submit_media_ext_info",e
+        }({});
+        const l=(e,t)=>{Object(a.a)(i,r.a.CLOUD_API,e,t)};
+        l(o.verify,"/cloudmedia/queue/pc/verify"),
+        l(o.download_url,"/cloudmedia/downloadurls/pc/v1"),
+        l(o.submit_media_ext_info,"/cloudmedia/queue/pc/submitMediaExtInfo")
+      },
+      "lblMod":function(e,t,n){
+        const r=2,a=12163,i=12164,l="/api/convlabel/manage/add",c="/api/convlabel/manage/update";
+      },
+      "cloudSvc":function(e,t,n){
+        var c=n("1LoH");
+        class L{
+          static async verifyCloudMedia(t){
+            const s=c.a.verify,d={lastNoiseId:t},u=s+"?params="+L.encodeParams(d);
+            return (new N).run(u,null,s);
+          }
+          static async submitMediaExtInfo(t){
+            const n=c.a.submit_media_ext_info;
+            return new N(O.post).run(n,"params="+L.encodeParams({ext:t}),n);
+          }
+        }
+      }
+    `;
+    const rust = parseHttpTableSource(`
+      CommandSpec::new(12163, ApiDomain::Label, "/api/convlabel/manage/add"),
+      CommandSpec::new(12164, ApiDomain::Label, "/api/convlabel/manage/update"),
+      CommandSpec::new(12740, ApiDomain::CloudApi, "/cloudmedia/queue/pc/verify"),
+      CommandSpec::new(12743, ApiDomain::Auth, "/api/v2/login/logOut"),
+      CommandSpec::new(12745, ApiDomain::CloudApi, "/cloudmedia/queue/pc/submitMediaExtInfo"),
+      pub const COMMAND_COLLISIONS: &[CommandSpec] = &[CommandSpec::new(
+        12743,
+        ApiDomain::CloudApi,
+        "/cloudmedia/downloadurls/pc/v1",
+      )];
+    `);
+
+    const extracted = extractFromBundleSource(bundle, { rustRegistry: rust });
+    const verify = extracted.endpoints.find((e) => e.cmdId === 12740);
+    const submit = extracted.endpoints.find((e) => e.cmdId === 12745);
+    const labelAdd = extracted.endpoints.find((e) => e.cmdId === 12163);
+
+    expect(verify?.methods.map((m) => [m.name, m.httpMethod, m.paramKeys])).toEqual([
+      ["verifyCloudMedia", "GET", ["lastNoiseId"]],
+    ]);
+    expect(submit?.methods.map((m) => [m.name, m.httpMethod, m.paramKeys])).toEqual([
+      ["submitMediaExtInfo", "POST", ["ext"]],
+    ]);
+    expect(labelAdd?.domain).toBe("Label");
+    expect(labelAdd?.rustRegistered).toBe(true);
+
+    const tmp = mkdtempSync(join(tmpdir(), "alolite-ipc-test-"));
+    try {
+      mkdirSync(join(tmp, "main-dist"), { recursive: true });
+      writeFileSync(
+        join(tmp, "main-dist", "preload-render.js"),
+        'contextBridge.exposeInMainWorld("$zcall",{});contextBridge.exposeInMainWorld("$zapp",{});',
+        "utf8",
+      );
+      expect(scanIpcGlobals(tmp)).toEqual(["$zapp", "$zcall"]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

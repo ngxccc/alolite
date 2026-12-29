@@ -117,12 +117,14 @@ export interface ExtractReport {
     wasmExports: number;
     protoFiles: number;
     protoMessages: number;
+    ipcGlobals: number;
   };
   registryDiff: RegistryDiff;
   httpEndpoints: ExtractedEndpoint[];
   wsCommands: WsCommandConstant[];
   wasmModules: WasmModuleInfo[];
   protoFiles: ProtoFileInfo[];
+  ipcGlobals: string[];
 }
 
 const MAX_JS_BYTES = 45_000_000;
@@ -464,7 +466,7 @@ export function parseWasmExports(bytes: Uint8Array): WasmExportEntry[] {
     offset = sectionEnd;
   }
 
-  return exports.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+  return exports.toSorted((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
 }
 
 function readRegularFileIfWithinLimit(filePath: string, maxBytes: number): Buffer | null {
@@ -523,7 +525,7 @@ function scanWasmModules(appDir: string): WasmModuleInfo[] {
     }
   };
   walk(appDir, 0);
-  return results.sort((a, b) => a.file.localeCompare(b.file));
+  return results.toSorted((a, b) => a.file.localeCompare(b.file));
 }
 
 type ConstValue = number | string | Record<string, unknown>;
@@ -726,6 +728,83 @@ interface RawRegistryEntry {
   rawDomain: string;
   path: string;
   source: "registry-object" | "registry-helper" | "registry-enum";
+}
+
+interface EnumModuleIndex {
+  moduleId: string;
+  members: Map<string, number>;
+}
+
+function extractEnumModuleIndexes(source: string): EnumModuleIndex[] {
+  const out: EnumModuleIndex[] = [];
+  const enumRe =
+    /([A-Za-z_$][\w$]*)=function\(([A-Za-z_$][\w$]*)\)\{\s*return\s+\2\[\2\.[A-Za-z_$][\w$]*=\d+/g;
+
+  for (const enumMatch of source.matchAll(enumRe)) {
+    const paramVar = enumMatch[2];
+    const startIdx = enumMatch.index;
+    if (!paramVar || startIdx === undefined) continue;
+
+    const fnBrace = source.indexOf("{", startIdx);
+    if (fnBrace < 0) continue;
+    const fnClose = findMatchingClose(source, fnBrace, "{", "}", 20_000);
+    if (fnClose < 0) continue;
+
+    const enumBody = source.slice(fnBrace + 1, fnClose);
+    const members = new Map<string, number>();
+    const paramEsc = escapeRegExp(paramVar);
+    const memberRe = new RegExp(
+      `(?<![\\w$])${paramEsc}\\.([A-Za-z_$][\\w$]*)=(\\d+(?:[eE]\\d+)?)`,
+      "g",
+    );
+    for (const mm of enumBody.matchAll(memberRe)) {
+      const name = mm[1];
+      const code = parseJsInt(mm[2] ?? "");
+      if (name && code !== null) members.set(name, code);
+    }
+    if (members.size === 0) continue;
+
+    const lookback = source.slice(Math.max(0, startIdx - 400), startIdx);
+    const modMatches = [...lookback.matchAll(/["']([^"']{2,16})["']:function\(/g)];
+    const moduleId = modMatches.at(-1)?.[1] ?? "";
+    if (moduleId) out.push({ moduleId, members });
+  }
+  return out;
+}
+
+function extractLocalConstantRegistryEntries(
+  source: string,
+  rustById: Map<number, { domain: string; path: string }[]>,
+): RawRegistryEntry[] {
+  const results: RawRegistryEntry[] = [];
+  const declRe = /const\s+(?:[A-Za-z_$][\w$]*=\d+,\s*){2,}[^;]{0,400}"\/api\/[^"]+"/g;
+
+  for (const m of source.matchAll(declRe)) {
+    const slice = m[0];
+    const nums = [...slice.matchAll(/[A-Za-z_$][\w$]*=(\d{4,6})(?=[,;]|$)/g)]
+      .map((nm) => parseJsInt(nm[1] ?? ""))
+      .filter((n): n is number => n !== null && n >= 10_000 && n <= 40_000);
+    const paths = [...slice.matchAll(/[A-Za-z_$][\w$]*="(\/api\/[^"]+)"/g)]
+      .map((pm) => normalizeApiPath(pm[1] ?? ""))
+      .filter((p) => p.startsWith("/api/"));
+    if (nums.length < 2 || nums.length !== paths.length) continue;
+    const anyKnown = nums.some((id) => rustById.has(id));
+    if (!anyKnown) continue;
+
+    for (let i = 0; i < nums.length; i += 1) {
+      const cmdId = nums[i]!;
+      const path = paths[i]!;
+      const domain = rustById.get(cmdId)?.[0]?.domain ?? inferDomainFromPath(path);
+      results.push({
+        cmdId,
+        domain,
+        rawDomain: domain,
+        path,
+        source: "registry-helper",
+      });
+    }
+  }
+  return results;
 }
 
 function extractEnumRegistryEntries(source: string): RawRegistryEntry[] {
@@ -949,7 +1028,9 @@ export function extractRegistryEntries(source: string): RawRegistryEntry[] {
     if (!combined.has(key)) combined.set(key, entry);
   }
 
-  return [...combined.values()].sort((a, b) => a.cmdId - b.cmdId || a.path.localeCompare(b.path));
+  return [...combined.values()].toSorted(
+    (a, b) => a.cmdId - b.cmdId || a.path.localeCompare(b.path),
+  );
 }
 
 /** Extract WebSocket command constants (`AUTHEN`, `SignalCommands`, `E2eeMap`, close codes). */
@@ -998,7 +1079,7 @@ export function extractWsCommands(source: string): WsCommandConstant[] {
     }
   }
 
-  return [...out.values()].sort(
+  return [...out.values()].toSorted(
     (a, b) => a.code - b.code || a.group.localeCompare(b.group) || a.name.localeCompare(b.name),
   );
 }
@@ -1032,14 +1113,14 @@ function scanProtoFiles(appDir: string): ProtoFileInfo[] {
                 .map((m) => m[1] ?? "")
                 .filter(Boolean),
             ),
-          ].sort();
+          ].toSorted();
           const enums = [
             ...new Set(
               [...text.matchAll(/^\s*enum\s+([A-Za-z_]\w*)\s*\{/gm)]
                 .map((m) => m[1] ?? "")
                 .filter(Boolean),
             ),
-          ].sort();
+          ].toSorted();
           results.push({
             file: relative(appDir, full),
             syntax,
@@ -1055,7 +1136,25 @@ function scanProtoFiles(appDir: string): ProtoFileInfo[] {
     }
   };
   walk(appDir, 0);
-  return results.sort((a, b) => a.file.localeCompare(b.file));
+  return results.toSorted((a, b) => a.file.localeCompare(b.file));
+}
+
+export function scanIpcGlobals(appDir: string): string[] {
+  const candidates = [
+    join(appDir, "main-dist", "preload-render.js"),
+    join(appDir, "preload-render.js"),
+  ];
+  const globals = new Set<string>();
+  for (const filePath of candidates) {
+    const buf = readRegularFileIfWithinLimit(filePath, 10_000_000);
+    if (!buf) continue;
+    const text = buf.toString("utf8");
+    for (const m of text.matchAll(/exposeInMainWorld\(\s*["'](\$z[A-Za-z0-9_]+)["']/g)) {
+      if (m[1]) globals.add(m[1]);
+    }
+    if (globals.size > 0) break;
+  }
+  return [...globals].toSorted();
 }
 
 function collectObjectLiteralsInCall(body: string, fnRegex: RegExp): string[] {
@@ -1093,8 +1192,8 @@ function extractParamKeysFromMethodBody(body: string): {
   for (const key of collectObjectLiteralsInCall(body, /JSON\.stringify\(\{/g)) {
     paramKeys.add(key);
   }
-  // 2. encryptParam({ ... }, ...)
-  for (const key of collectObjectLiteralsInCall(body, /encryptParam\(\{/g)) {
+  // 2. encryptParam({ ... }, ...) and encodeParams({ ... })
+  for (const key of collectObjectLiteralsInCall(body, /(?:encryptParam|encodeParams)\(\{/g)) {
     paramKeys.add(key);
   }
   // 3. Variables passed to JSON.stringify(v), encryptParam(v), encodeAES(v), _encodeParams(v), or _constructUrlParams(v)
@@ -1164,8 +1263,8 @@ function extractParamKeysFromMethodBody(body: string): {
   }
 
   return {
-    paramKeys: [...paramKeys].sort(),
-    queryKeys: [...queryKeys].filter((k) => !paramKeys.has(k)).sort(),
+    paramKeys: [...paramKeys].toSorted(),
+    queryKeys: [...queryKeys].filter((k) => !paramKeys.has(k)).toSorted(),
     encryption,
     signed,
   };
@@ -1301,13 +1400,14 @@ export function extractResponseHints(
     }
   }
 
-  return [...hints].sort().slice(0, 24);
+  return [...hints].toSorted().slice(0, 24);
 }
 
 interface ParsedMethodInfo {
   method: ExtractedMethodCall;
   paths: string[];
   cmdIds: number[];
+  enumCmdIds: number[];
 }
 
 function extractDestructuredFromMethodBody(body: string): string[] {
@@ -1326,6 +1426,7 @@ function parseServiceMethods(
   includeResponseHints: boolean,
   externalSource?: string,
   externalCache?: Map<string, ConstValue | null>,
+  enumModules: EnumModuleIndex[] = [],
 ): ParsedMethodInfo[] {
   const results: ParsedMethodInfo[] = [];
   const methodRe = /(?:static\s+(?:async\s+)?|(?<![.\w$])async\s+)([A-Za-z_$][\w$]*)\s*\(/g;
@@ -1333,6 +1434,7 @@ function parseServiceMethods(
   const resolveSrc = externalSource ?? source;
   const cache = externalCache ?? new Map<string, ConstValue | null>();
   const SKIP_NAMES = new Set(["if", "for", "while", "switch", "catch", "function", "return"]);
+  const enumByModId = new Map(enumModules.map((em) => [em.moduleId, em.members]));
 
   // Lazily build chunk-level `alias=s("modId")` map only when an imported cmdId ref appears.
   let chunkImports: Map<string, string> | null = null;
@@ -1362,7 +1464,11 @@ function parseServiceMethods(
 
     seenOffsets.add(startIdx);
     const body = source.slice(braceOpen + 1, braceClose);
-    if (!/\._(?:get|post|postSendMsg)\s*\(/.test(body) && !body.includes("/api/")) {
+    const hasHttpCall =
+      /\._(?:get|post|postSendMsg)\s*\(/.test(body) ||
+      body.includes("/api/") ||
+      (/\bnew\s+[A-Za-z_$][\w$]*\b/.test(body) && /\.run\s*\(/.test(body));
+    if (!hasHttpCall) {
       continue;
     }
 
@@ -1406,16 +1512,50 @@ function parseServiceMethods(
       if (cid !== null && knownCmdIds.has(cid)) cmdIds.push(cid);
     }
 
-    if (paths.length === 0 && cmdIds.length === 0) continue;
+    const enumCmdIds: number[] = [];
+    if (enumByModId.size > 0) {
+      const lookback = source.slice(Math.max(0, startIdx - 12_000), startIdx);
+      const localImports = new Map<string, string>();
+      for (const [k, v] of getChunkImports()) localImports.set(k, v);
+      for (const im of lookback.matchAll(
+        /(?:^|[,;\s{(])([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\("([^"]+)"\)/g,
+      )) {
+        if (im[1] && im[2]) localImports.set(im[1], im[2]);
+      }
+      for (const [alias, modId] of localImports) {
+        const members = enumByModId.get(modId);
+        if (!members) continue;
+        const aliasEsc = escapeRegExp(alias);
+        for (const em of body.matchAll(
+          new RegExp(`(?<![\\w$])${aliasEsc}\\.a\\.([A-Za-z_$][\\w$]*)`, "g"),
+        )) {
+          const cid = members.get(em[1] ?? "");
+          if (cid !== undefined) enumCmdIds.push(cid);
+        }
+      }
+    }
+
+    if (paths.length === 0 && cmdIds.length === 0 && enumCmdIds.length === 0) continue;
 
     let httpMethod: "GET" | "POST" | "UNKNOWN" = "UNKNOWN";
-    if (/\._postSendMsg\s*\(|\._post\s*\(/.test(body)) httpMethod = "POST";
-    if (/\._get\s*\(/.test(body) && httpMethod === "UNKNOWN") httpMethod = "GET";
+    if (
+      /\._postSendMsg\s*\(|\._post\s*\(/.test(body) ||
+      /new\s+[A-Za-z_$][\w$]*\([^)]*\.post\b/.test(body)
+    ) {
+      httpMethod = "POST";
+    }
+    if (
+      (/\._get\s*\(/.test(body) ||
+        (/\bnew\s+[A-Za-z_$][\w$]*\b/.test(body) && /\.run\s*\(/.test(body))) &&
+      httpMethod === "UNKNOWN"
+    ) {
+      httpMethod = "GET";
+    }
 
     const { paramKeys, queryKeys, encryption, signed } = extractParamKeysFromMethodBody(body);
     const callerHints = includeResponseHints ? extractResponseHints(source, name) : [];
     const inlineHints = includeResponseHints ? extractDestructuredFromMethodBody(body) : [];
-    const responseHints = [...new Set([...callerHints, ...inlineHints])].sort().slice(0, 24);
+    const responseHints = [...new Set([...callerHints, ...inlineHints])].toSorted().slice(0, 24);
 
     results.push({
       method: {
@@ -1429,6 +1569,7 @@ function parseServiceMethods(
       },
       paths,
       cmdIds: [...new Set(cmdIds)],
+      enumCmdIds: [...new Set(enumCmdIds)],
     });
   }
 
@@ -1465,11 +1606,16 @@ export function extractFromBundleSource(
   const includeResponseHints = options.includeResponseHints ?? true;
 
   const domains = extractDomainEnum(source);
-  const registryEntries = extractRegistryEntries(source);
+  const registryEntries = [
+    ...extractRegistryEntries(source),
+    ...extractLocalConstantRegistryEntries(source, rustRegistry.byId),
+  ];
+  const enumModules = extractEnumModuleIndexes(source);
   const wsCommands = extractWsCommands(source);
 
   const byPath = new Map<string, ExtractedEndpoint>();
   const byCmdId = new Map<number, ExtractedEndpoint>();
+  const enumByCmdId = new Map<number, ExtractedEndpoint[]>();
   const allRegistryEndpoints: ExtractedEndpoint[] = [];
 
   for (const entry of registryEntries) {
@@ -1496,7 +1642,11 @@ export function extractFromBundleSource(
     };
     allRegistryEndpoints.push(endpoint);
 
-    if (entry.source !== "registry-enum" && !byCmdId.has(entry.cmdId)) {
+    if (entry.source === "registry-enum") {
+      const list = enumByCmdId.get(entry.cmdId) ?? [];
+      list.push(endpoint);
+      enumByCmdId.set(entry.cmdId, list);
+    } else if (!byCmdId.has(entry.cmdId)) {
       byCmdId.set(entry.cmdId, endpoint);
     }
     if (!byPath.has(entry.path)) byPath.set(entry.path, endpoint);
@@ -1509,10 +1659,16 @@ export function extractFromBundleSource(
     includeResponseHints,
     options.externalModuleSource,
     options.externalModuleCache,
+    enumModules,
   );
 
   for (const info of methods) {
     const targetEndpoints = new Set<ExtractedEndpoint>();
+    for (const cid of info.enumCmdIds) {
+      for (const ep of enumByCmdId.get(cid) ?? []) {
+        targetEndpoints.add(ep);
+      }
+    }
     for (const cid of info.cmdIds) {
       let ep = byCmdId.get(cid);
       if (!ep) {
@@ -1570,7 +1726,7 @@ export function extractFromBundleSource(
 
   const allEndpoints = [
     ...new Set([...allRegistryEndpoints, ...byCmdId.values(), ...byPath.values()]),
-  ].sort((a, b) => {
+  ].toSorted((a, b) => {
     const idA = a.cmdId ?? Number.MAX_SAFE_INTEGER;
     const idB = b.cmdId ?? Number.MAX_SAFE_INTEGER;
     return idA - idB || a.path.localeCompare(b.path);
@@ -1615,7 +1771,7 @@ function findCandidateJsBundles(appDir: string): string[] {
 
   // Prioritize the main renderer bundle first so duplicate modules resolve cleanly.
   return found
-    .sort((a, b) => {
+    .toSorted((a, b) => {
       const score = (p: string): number => {
         if (p.includes("compact-app-pc.")) return 0;
         if (p.includes("main-startup.")) return 1;
@@ -1695,9 +1851,9 @@ function computeRegistryDiff(
     rustTotal: rustRegistry.all.length,
     bundleTotal: bundleEntries.length,
     matchedCount,
-    missingFromRust: missingFromRust.sort((a, b) => a.cmdId - b.cmdId),
-    onlyInRust: onlyInRust.sort((a, b) => a.cmdId - b.cmdId),
-    pathMismatches: pathMismatches.sort((a, b) => a.cmdId - b.cmdId),
+    missingFromRust: missingFromRust.toSorted((a, b) => a.cmdId - b.cmdId),
+    onlyInRust: onlyInRust.toSorted((a, b) => a.cmdId - b.cmdId),
+    pathMismatches: pathMismatches.toSorted((a, b) => a.cmdId - b.cmdId),
   };
 }
 
@@ -1715,11 +1871,11 @@ function mergeMethods(target: ExtractedMethodCall[], incoming: ExtractedMethodCa
       existing.encryption = method.encryption;
     }
     existing.signed = existing.signed || method.signed;
-    existing.paramKeys = [...new Set([...existing.paramKeys, ...method.paramKeys])].sort();
-    existing.queryKeys = [...new Set([...existing.queryKeys, ...method.queryKeys])].sort();
+    existing.paramKeys = [...new Set([...existing.paramKeys, ...method.paramKeys])].toSorted();
+    existing.queryKeys = [...new Set([...existing.queryKeys, ...method.queryKeys])].toSorted();
     existing.responseHints = [
       ...new Set([...existing.responseHints, ...method.responseHints]),
-    ].sort();
+    ].toSorted();
   }
 }
 
@@ -1820,7 +1976,7 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
           const prevPath = normalizeApiPath(existing.path);
           const nextPath = normalizeApiPath(ep.path);
           if (prevPath !== nextPath) {
-            ep.collisionPaths = [...new Set([...(ep.collisionPaths ?? []), prevPath])].sort();
+            ep.collisionPaths = [...new Set([...(ep.collisionPaths ?? []), prevPath])].toSorted();
           }
           mergeMethods(ep.methods, existing.methods);
           mergedEndpoints.set(key, ep);
@@ -1830,14 +1986,14 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
           if (incomingPath !== existingPath) {
             existing.collisionPaths = [
               ...new Set([...(existing.collisionPaths ?? []), incomingPath]),
-            ].sort();
+            ].toSorted();
           }
           mergeMethods(existing.methods, ep.methods);
         }
       }
     }
 
-    const allEndpoints = [...mergedEndpoints.values()].sort((a, b) => {
+    const allEndpoints = [...mergedEndpoints.values()].toSorted((a, b) => {
       const idA = a.cmdId ?? Number.MAX_SAFE_INTEGER;
       const idB = b.cmdId ?? Number.MAX_SAFE_INTEGER;
       return idA - idB || a.path.localeCompare(b.path);
@@ -1862,13 +2018,14 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
       return hay.toLowerCase().includes(filterNeedle);
     });
 
-    const wsCommands = [...mergedWs.values()].sort(
+    const wsCommands = [...mergedWs.values()].toSorted(
       (a, b) => a.code - b.code || a.name.localeCompare(b.name),
     );
     const wasmModules = scanWasmModules(unpacked.appDir);
     const wasmExportsCount = wasmModules.reduce((acc, mod) => acc + mod.exportCount, 0);
     const protoFiles = scanProtoFiles(unpacked.appDir);
     const protoMessagesCount = protoFiles.reduce((acc, pf) => acc + pf.messageCount, 0);
+    const ipcGlobals = scanIpcGlobals(unpacked.appDir);
 
     return {
       generatedAt: new Date().toISOString(),
@@ -1893,12 +2050,14 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
         wasmExports: wasmExportsCount,
         protoFiles: protoFiles.length,
         protoMessages: protoMessagesCount,
+        ipcGlobals: ipcGlobals.length,
       },
       registryDiff,
       httpEndpoints: filteredEndpoints,
       wsCommands,
       wasmModules,
       protoFiles,
+      ipcGlobals,
     };
   } finally {
     if (!options.keepUnpacked && unpacked.createdWorkDir) {
@@ -1919,6 +2078,7 @@ export function renderMarkdownReport(report: ExtractReport): string {
     `- WebSocket constants: ${report.stats.wsCommands}`,
     `- WebAssembly modules: ${report.stats.wasmModules} (${report.stats.wasmExports} exports)`,
     `- Protobuf schemas: ${report.stats.protoFiles} (${report.stats.protoMessages} messages)`,
+    `- Preload IPC globals: ${report.stats.ipcGlobals}`,
     "",
     "## HTTP Endpoints",
     "",
@@ -1964,6 +2124,15 @@ export function renderMarkdownReport(report: ExtractReport): string {
       }
       lines.push("");
     }
+  }
+
+  if (report.ipcGlobals.length > 0) {
+    lines.push(
+      "",
+      "## Preload IPC Globals",
+      "",
+      report.ipcGlobals.map((g) => `\`${g}\``).join(", "),
+    );
   }
 
   return `${lines.join("\n")}\n`;
