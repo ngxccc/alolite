@@ -84,10 +84,15 @@ fn build_authenticated_session(dir: &Path, base_url: &str) -> Session {
     session.domains.skip_builtin_candidates = true;
     session.domains.chat = base_url.to_string();
     session.domains.group = base_url.to_string();
+    session.domains.voice_call = base_url.to_string();
     session
         .domains
         .service_map_candidates
         .insert("reaction".into(), vec![base_url.to_string()]);
+    session
+        .domains
+        .service_map_candidates
+        .insert("voice_call".into(), vec![base_url.to_string()]);
     session
 }
 

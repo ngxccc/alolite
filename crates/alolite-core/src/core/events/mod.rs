@@ -478,6 +478,13 @@ define_core_events! {
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
     },
+    struct GroupScreenShareChanged {
+        group_id: Option<String>,
+        call_id: Option<u32>,
+        active_sharer_id: Option<String>,
+        active_share_screen_id: Option<String>,
+        conflict_sharer_id: Option<String>,
+    },
     struct PollCreated {
         poll: PollDetail,
     },

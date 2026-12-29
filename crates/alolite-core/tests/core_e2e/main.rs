@@ -10,6 +10,7 @@ mod crypto;
 mod db_assert;
 mod event_sink;
 mod fixtures;
+mod group_screen_share;
 mod http_server;
 
 use std::sync::Arc;

@@ -66,6 +66,50 @@ pub trait CallSignalingTransport: Send + Sync {
         call_id: u32,
         sess_id: &'a str,
     ) -> BoxFuture<'a, Result<()>>;
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors upstream 12043 group join wire payload fields"
+    )]
+    fn group_join_sfu<'a>(
+        &'a self,
+        _user_id: &'a str,
+        _call_id: u32,
+        _host_call: &'a str,
+        _status: i32,
+        _src_join_call: i32,
+        _audio_state: i32,
+        _video_state: i32,
+        _data: serde_json::Value,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors upstream 12044 group sharescreen wire payload fields"
+    )]
+    fn group_sharescreen_sfu<'a>(
+        &'a self,
+        _user_id: &'a str,
+        _call_id: u32,
+        _host_call: &'a str,
+        _status: i32,
+        _audio_state: i32,
+        _video_state: i32,
+        _data: serde_json::Value,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn request_sharescreen<'a>(
+        &'a self,
+        _uid_to: &'a str,
+        _call_id: u32,
+        _status: i32,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub struct SessionCallSignalingTransport {
@@ -214,6 +258,84 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
             } else {
                 unhold_response(&s, peer_id, call_id, sess_id, 0).await?;
             }
+            Ok(())
+        })
+    }
+
+    fn group_join_sfu<'a>(
+        &'a self,
+        user_id: &'a str,
+        call_id: u32,
+        host_call: &'a str,
+        status: i32,
+        src_join_call: i32,
+        audio_state: i32,
+        video_state: i32,
+        data: serde_json::Value,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot();
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            alolite_protocol::call::group::group_join_sfu(
+                &s,
+                user_id,
+                call_id,
+                host_call,
+                status,
+                src_join_call,
+                audio_state,
+                video_state,
+                data,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn group_sharescreen_sfu<'a>(
+        &'a self,
+        user_id: &'a str,
+        call_id: u32,
+        host_call: &'a str,
+        status: i32,
+        audio_state: i32,
+        video_state: i32,
+        data: serde_json::Value,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot();
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            alolite_protocol::call::group::group_sharescreen_sfu(
+                &s,
+                user_id,
+                call_id,
+                host_call,
+                status,
+                audio_state,
+                video_state,
+                data,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn request_sharescreen<'a>(
+        &'a self,
+        uid_to: &'a str,
+        call_id: u32,
+        status: i32,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot();
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            alolite_protocol::call::group::request_sharescreen(&s, uid_to, call_id, status).await?;
             Ok(())
         })
     }
