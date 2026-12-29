@@ -1,4 +1,4 @@
-# Git flow and pull request standards
+# Git flow pull request standards
 
 ## 1. Branch naming
 
@@ -59,7 +59,7 @@ Every PR opened against `main` must follow [`.github/PULL_REQUEST_TEMPLATE.md`](
 
 Tier 3 also requires an ADR link in `## Summary`, a protocol capture or evidence reference (`re-notes/...`), and a rollback note for schema or protocol changes under `## Evidence`.
 
-## 4. Human audit and verification protocol
+## 4. Human audit verification protocol
 
 1. **Inspection and proposal only.** Before committing, run `git status` and `git diff`; propose the atomic commit slicing plan and show the formatted Conventional Commit messages.
 2. **No secrets in the diff.** Verify `session.json`, `*.db`, `dump/`, `qr.png`, and logs are untracked.

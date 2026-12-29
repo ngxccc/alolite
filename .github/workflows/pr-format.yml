@@ -26,7 +26,7 @@ jobs:
         with:
           cache: "false"
 
-      - name: Check PR Title and Body Format
+      - name: Check PR Format
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}

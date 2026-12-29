@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   check-release:
-    name: Detect & Tag Release
+    name: Tag Release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -36,7 +36,7 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Detect and tag release
+      - name: Tag release
         id: detect
         env:
           REF_TYPE: ${{ github.ref_type }}

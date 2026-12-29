@@ -1,4 +1,4 @@
-# Issue tracking and triage standards
+# Issue tracking triage standards
 
 Issues, specs, and tickets live in GitHub Issues for `ngxccc/alolite`. Use the `gh` CLI for every operation. Local markdown notes under `re-notes/` are evidence, never tickets.
 
@@ -70,7 +70,7 @@ Canonical vocabulary consumed by `/triage`. Do not introduce synonyms.
 | `ready-for-human` | `priority:p0` / `priority:p1`, or requires protocol evidence / physical device testing. |
 | `wontfix`         | `wontfix` label + closing comment.                                                      |
 
-## 4. Native sub-issues & dependencies protocol
+## 4. Native sub-issue dependency protocol
 
 1. Create a child issue directly linked to its parent (populate `--body-file` using the exact headings and bullet syntax from `.github/ISSUE_TEMPLATE/task.yml` or the matching template):
 
