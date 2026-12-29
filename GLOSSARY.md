@@ -16,15 +16,15 @@ This glossary keeps protocol vocabulary, UI vocabulary, and storage vocabulary a
 
 ## Protocol
 
-| Term                 | Definition                                                                                                                                                                                              | Avoid                    |
-| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------- |
-| **ParamCipher v2**   | Request parameter encoding scheme (`src/protocol/param_cipher.rs`) required by the server.                                                                                                              | "param encryption"       |
-| **`signkey`**        | MD5-based signature over selected request parameters (`src/protocol/crypto.rs`), bound to a timestamp or tag.                                                                                           | "checksum", "hash"       |
-| **Command registry** | Sorted 437-endpoint HTTP `commandId` catalog and WebSocket `cmd` catalog in `src/protocol/registry/`, dispatched via `Session::api_get` or `Session::api_post`.                                         | "inline endpoint string" |
-| **Service map**      | Server-provided `zpw_service_map_v3` mapping logical services (`chat`, `group`, `file`, and others) to hosts, managed by `Domains` (`src/protocol/session/domains.rs`) and `src/protocol/endpoints.rs`. | "host list"              |
-| **`error_code`**     | Numeric status inside Zalo JSON responses, classified into `SessionError` or `SessionStatus` (`src/protocol/session/status.rs`). `0` means success.                                                     | "status"                 |
-| **Push / Pull**      | WebSocket message classes (`src/protocol/registry/ws.rs`): `501` and `521` push, `510` and `511` pull, `601` to `604` control.                                                                          | "socket message"         |
-| **Poll cursor**      | Per-account long-poll watermark (`PollState`: `last_action_id`, `last_action_id_other`, and queue cursors) persisted in `Store` to resume `getChatFromPolling` without replaying from `"1"`.            | "sync token", "offset"   |
+| Term                 | Definition                                                                                                                                                                                              | Avoid                  |
+| :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------------- |
+| **ParamCipher v2**   | Request parameter encoding scheme (`src/protocol/param_cipher.rs`) required by the server.                                                                                                              | "param encryption"     |
+| **`signkey`**        | MD5-based signature over selected request parameters (`src/protocol/crypto.rs`), bound to a timestamp or tag.                                                                                           | "checksum", "hash"     |
+| **Command registry** | Sorted HTTP `commandId` catalog (`COMMAND_REGISTRY` in `http_table.rs`) and WebSocket `cmd` catalog in `src/protocol/registry/`, dispatched via `Session::api_get` or `Session::api_post`.              |                        | "inline endpoint string" |
+| **Service map**      | Server-provided `zpw_service_map_v3` mapping logical services (`chat`, `group`, `file`, and others) to hosts, managed by `Domains` (`src/protocol/session/domains.rs`) and `src/protocol/endpoints.rs`. | "host list"            |
+| **`error_code`**     | Numeric status inside Zalo JSON responses, classified into `SessionError` or `SessionStatus` (`src/protocol/session/status.rs`). `0` means success.                                                     | "status"               |
+| **Push / Pull**      | WebSocket message classes (`src/protocol/registry/ws.rs`): `501` and `521` push, `510` and `511` pull, `601` to `604` control.                                                                          | "socket message"       |
+| **Poll cursor**      | Per-account long-poll watermark (`PollState`: `last_action_id`, `last_action_id_other`, and queue cursors) persisted in `Store` to resume `getChatFromPolling` without replaying from `"1"`.            | "sync token", "offset" |
 
 ## Chat domain
 

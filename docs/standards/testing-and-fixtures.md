@@ -55,16 +55,16 @@ Rules:
 
 ## 4. What must be tested
 
-| Area                                      | Minimum coverage                                                                                                         |
-| :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| `protocol/crypto.rs`                      | AES roundtrip, known-answer test cases, `md5_hex_bytes` test case, `sign_key` parameter set.                             |
-| `protocol/param_cipher.rs`                | Encode/decode roundtrip + known-answer test case.                                                                        |
-| `protocol/registry/`                      | Strict ID sorting/uniqueness (437 entries), domain fallback coverage, `Session` candidate resolution, `ws::cmd_name`.    |
-| `storage/`                                | Upsert idempotency, delete-for-me, thread ordering, `ZDB4.0`/`BinNet` archive ingest (`INV-4`).                          |
-| `protocol/socket.rs`                      | Frame encode/decode, unknown-frame survival, inflate path.                                                               |
-| `protocol/session/`                       | `session.json` / `device.json` roundtrip, cookie attachment, `Domains` healing/failover, Privacy Guard, expiry handling. |
-| `protocol/messaging/{threads,polling}.rs` | `ChatMessage` wire parsing, `PollState`, `merge_previews`/`merge_group_history`, `MessageIdentityIndex` (`INV-4`).       |
-| `protocol/endpoints.rs`                   | Service lookup for every key in `SERVICE_MAP_V3` and `EXTENDED_FALLBACK_MAP`.                                            |
+| Area                                      | Minimum coverage                                                                                                             |
+| :---------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `protocol/crypto.rs`                      | AES roundtrip, known-answer test cases, `md5_hex_bytes` test case, `sign_key` parameter set.                                 |
+| `protocol/param_cipher.rs`                | Encode/decode roundtrip + known-answer test case.                                                                            |
+| `protocol/registry/`                      | Strict ID sorting/uniqueness (`COMMAND_REGISTRY`), domain fallback coverage, `Session` candidate resolution, `ws::cmd_name`. |
+| `storage/`                                | Upsert idempotency, delete-for-me, thread ordering, `ZDB4.0`/`BinNet` archive ingest (`INV-4`).                              |
+| `protocol/socket.rs`                      | Frame encode/decode, unknown-frame survival, inflate path.                                                                   |
+| `protocol/session/`                       | `session.json` / `device.json` roundtrip, cookie attachment, `Domains` healing/failover, Privacy Guard, expiry handling.     |
+| `protocol/messaging/{threads,polling}.rs` | `ChatMessage` wire parsing, `PollState`, `merge_previews`/`merge_group_history`, `MessageIdentityIndex` (`INV-4`).           |
+| `protocol/endpoints.rs`                   | Service lookup for every key in `SERVICE_MAP_V3` and `EXTENDED_FALLBACK_MAP`.                                                |
 
 Protocol parsing changes require a fixture-backed test. If a case cannot be tested automatically, document manual verification steps in the PR, including the device, flow, and observed `error_code`.
 

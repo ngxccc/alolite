@@ -2,6 +2,7 @@ use super::{ApiDomain, CommandSpec};
 
 // Kept strictly sorted by ascending CommandSpec::id for binary search.
 pub const COMMAND_REGISTRY: &[CommandSpec] = &[
+    CommandSpec::new(1201, ApiDomain::Consent, "/api/survey/iap/nps"),
     CommandSpec::new(10004, ApiDomain::Friend, "/api/friend/search/by-user-name"),
     CommandSpec::new(10048, ApiDomain::Conversation, "/api/hiddenconvers/get-all"),
     CommandSpec::new(
@@ -439,6 +440,16 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec::new(12171, ApiDomain::Group, "/api/group/inv-box/mdel-inv"),
     CommandSpec::new(12172, ApiDomain::Group, "/api/group/inv-box/join"),
     CommandSpec::new(12173, ApiDomain::Group, "/api/group/inv-box/inv-info"),
+    CommandSpec::new(
+        12178,
+        ApiDomain::Conversation,
+        "/api/conv/blocksharing/getConvers",
+    ),
+    CommandSpec::new(
+        12179,
+        ApiDomain::Conversation,
+        "/api/conv/blocksharing/updateConvers",
+    ),
     CommandSpec::new(12180, ApiDomain::Group, "/api/group/upgrade/community"),
     CommandSpec::new(12181, ApiDomain::Group, "/api/group/quota/community"),
     CommandSpec::new(12182, ApiDomain::Group, "/api/group/quota/members-comm"),
@@ -541,6 +552,7 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
         ApiDomain::Auth,
         "/api/login/loginByFacebookWithSecure",
     ),
+    CommandSpec::new(12602, ApiDomain::Auth, "/api/login/migrateSS"),
     CommandSpec::new(12603, ApiDomain::Board, "/api/board/personal/todo/verify"),
     CommandSpec::new(12604, ApiDomain::Group, "/api/group/getmg"),
     CommandSpec::new(12605, ApiDomain::Group, "/api/group/invite/multi"),
@@ -565,6 +577,7 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
         ApiDomain::File,
         "/api/message/cancel_pull_mobile_msg",
     ),
+    CommandSpec::new(12743, ApiDomain::Auth, "/api/v2/login/logOut"),
     CommandSpec::new(12888, ApiDomain::File, "/api/transfer-sync-v2/request-sync"),
     CommandSpec::new(13000, ApiDomain::File, "/api/group/asyncfile/upload"),
     CommandSpec::new(13001, ApiDomain::File, "/api/group/asyncfile/msg"),
@@ -598,6 +611,9 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec::new(15220, ApiDomain::ZInstantMsg, "/api/transfer/card"),
     CommandSpec::new(15295, ApiDomain::Profile, "/api/report/abuse-v2"),
     CommandSpec::new(15298, ApiDomain::ZInstantMsg, "/api/transfer/list"),
+    CommandSpec::new(15300, ApiDomain::AExtra, "/api/session/kickout-info"),
+    CommandSpec::new(15301, ApiDomain::AExtra, "/api/exta/rnw"),
+    CommandSpec::new(15302, ApiDomain::AExtra, "/api/devices/linked"),
     CommandSpec::new(15306, ApiDomain::ZInstantMsg, "/api/transfer/create"),
     CommandSpec::new(15307, ApiDomain::ZInstantMsg, "/api/transfer/update"),
     CommandSpec::new(15308, ApiDomain::ZInstantMsg, "/api/transfer/delete"),
@@ -683,6 +699,7 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
     ),
     CommandSpec::new(16204, ApiDomain::ChatE2eeGroup, "/api/e2ee/pc/t/group/seen"),
     CommandSpec::new(16213, ApiDomain::SyncAction, "/api/sync_action/media"),
+    CommandSpec::new(16214, ApiDomain::Chat, "/api/subtab/seen"),
     CommandSpec::new(16228, ApiDomain::FallbackLp, "/api/flp/sn"),
     CommandSpec::new(
         16300,
