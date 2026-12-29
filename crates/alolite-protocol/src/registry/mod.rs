@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn command_registry_is_strictly_sorted_unique_and_lookup_consistent() {
-        assert_eq!(COMMAND_REGISTRY.len(), 446);
+        assert_eq!(COMMAND_REGISTRY.len(), 450);
         for pair in COMMAND_REGISTRY.windows(2) {
             assert!(
                 pair[0].id < pair[1].id,
