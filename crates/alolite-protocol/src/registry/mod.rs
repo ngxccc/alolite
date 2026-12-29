@@ -32,11 +32,13 @@ pub enum ApiDomain {
     GroupCloud,
     GroupPoll,
     Label,
+    Maintenance,
     MediaStore,
     MediaStoreSend2Me,
     Photo,
     PhotoOriginal,
     Profile,
+    PushAction,
     QrCode,
     QuickMessage,
     Reaction,
@@ -78,11 +80,13 @@ impl ApiDomain {
             Self::GroupCloud => "group_cloud_message",
             Self::GroupPoll => "group_poll",
             Self::Label => "label",
+            Self::Maintenance => "maintenance",
             Self::MediaStore => "media_store",
             Self::MediaStoreSend2Me => "media_store_send2me",
             Self::Photo => "up_file",
             Self::PhotoOriginal => "zcloud_up_file",
             Self::Profile => "profile",
+            Self::PushAction => "push_act",
             Self::QrCode => "qr_code",
             Self::QuickMessage => "quick_message",
             Self::Reaction => "reaction",
@@ -124,11 +128,13 @@ impl ApiDomain {
             "group_cloud_message" | "cloud_msg" => Self::GroupCloud,
             "group_poll" => Self::GroupPoll,
             "label" => Self::Label,
+            "maintenance" => Self::Maintenance,
             "media_store" => Self::MediaStore,
             "media_store_send2me" => Self::MediaStoreSend2Me,
             "up_file" => Self::Photo,
             "zcloud_up_file" => Self::PhotoOriginal,
             "profile" => Self::Profile,
+            "push_act" => Self::PushAction,
             "qr_code" => Self::QrCode,
             "quick_message" => Self::QuickMessage,
             "reaction" => Self::Reaction,
@@ -1067,6 +1073,20 @@ mod tests {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }
         assert_eq!(lookup_command(12743), Some(auth::LOG_OUT_V2));
+        assert_eq!(
+            ApiDomain::from_service_key("maintenance"),
+            Some(ApiDomain::Maintenance)
+        );
+        assert_eq!(
+            ApiDomain::Maintenance.fallback_host(),
+            Some("https://maint.chat.zalo.me")
+        );
+        // push_act resolves dynamically from service_map_v3; upstream defines no static fallback URL.
+        assert_eq!(
+            ApiDomain::from_service_key("push_act"),
+            Some(ApiDomain::PushAction)
+        );
+        assert_eq!(ApiDomain::PushAction.service_key(), "push_act");
         assert_eq!(
             lookup_command_by_path(cloud_media::DOWNLOAD_URL.path),
             Some(cloud_media::DOWNLOAD_URL)
