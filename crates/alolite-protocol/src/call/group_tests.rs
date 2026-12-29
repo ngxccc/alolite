@@ -192,3 +192,69 @@ fn group_call_session_outgoing_transitions_to_joined() {
         vec![GroupCallEffect::StateChanged(GroupCallState::Joined)]
     );
 }
+
+#[test]
+fn sfu_screen_share_builders_and_ws_parser_match_wire_fields() {
+    let join = build_group_join_sfu_params("u-1", 700, "h-1", 1, 2, 1, 0, Value::Null);
+    assert_eq!(join["userId"], "u-1");
+    assert_eq!(join["callId"], 700);
+    assert_eq!(join["hostCall"], "h-1");
+    assert_eq!(join["status"], 1);
+    assert_eq!(join["srcJoinCall"], 2);
+    assert_eq!(join["audiostate"], 1);
+    assert_eq!(join["videostate"], 0);
+
+    let share = build_group_sharescreen_sfu_params("u-1", 700, "h-1", 1, 1, 1, Value::Null);
+    assert_eq!(share["userId"], "u-1");
+    assert_eq!(share["callId"], 700);
+    assert_eq!(share["hostCall"], "h-1");
+    assert_eq!(share["status"], 1);
+    assert_eq!(share["audiostate"], 1);
+    assert_eq!(share["videostate"], 1);
+
+    let req = build_request_sharescreen_params("u-2", 700, 1);
+    assert_eq!(req["uidTo"], "u-2");
+    assert_eq!(req["callId"], 700);
+    assert_eq!(req["status"], 1);
+
+    let ws = serde_json::json!({
+        "act": "sharescreen",
+        "data": {
+            "groupId": "g-9",
+            "callId": 700,
+            "userId": "u-1",
+            "shareScreenId": "ss-42",
+            "status": 1
+        }
+    });
+    assert_eq!(
+        GroupCallEvent::from_ws_value(&ws),
+        Some(GroupCallEvent::ScreenShareChanged {
+            group_id: "g-9".into(),
+            call_id: 700,
+            sharer_id: "u-1".into(),
+            share_screen_id: Some("ss-42".into()),
+            enabled: true,
+        })
+    );
+
+    let ws_stop = serde_json::json!({
+        "act": "sharescreen",
+        "data": {
+            "groupId": "g-9",
+            "callId": 700,
+            "userId": 12345,
+            "status": 0
+        }
+    });
+    assert_eq!(
+        GroupCallEvent::from_ws_value(&ws_stop),
+        Some(GroupCallEvent::ScreenShareChanged {
+            group_id: "g-9".into(),
+            call_id: 700,
+            sharer_id: "12345".into(),
+            share_screen_id: None,
+            enabled: false,
+        })
+    );
+}

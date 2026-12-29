@@ -747,6 +747,18 @@ pub mod voice_call {
         CommandSpec::new(11311, ApiDomain::VoiceCall, "/api/voicecall/logendcall");
     pub const CONF: CommandSpec =
         CommandSpec::new(12006, ApiDomain::VoiceCall, "/api/voicecall/conf");
+    pub const GROUP_JOIN: CommandSpec =
+        CommandSpec::new(12043, ApiDomain::VoiceCall, "/api/voicecall/group/join");
+    pub const GROUP_SHARE_SCREEN: CommandSpec = CommandSpec::new(
+        12044,
+        ApiDomain::VoiceCall,
+        "/api/voicecall/group/sharescreen",
+    );
+    pub const REQUEST_SHARE_SCREEN: CommandSpec = CommandSpec::new(
+        12064,
+        ApiDomain::VoiceCall,
+        "/api/voicecall/requestsharescreen",
+    );
 }
 
 pub mod auto_reply {
@@ -1050,6 +1062,9 @@ mod tests {
             personal_board::ONEONE_REMOVE,
             personal_board::ONEONE_LIST,
             personal_board::TODO_VERIFY,
+            voice_call::GROUP_JOIN,
+            voice_call::GROUP_SHARE_SCREEN,
+            voice_call::REQUEST_SHARE_SCREEN,
             cloud_media::VERIFY,
             cloud_media::GET_VIEWER_KEY,
             cloud_media::RESET_ZCLOUD,

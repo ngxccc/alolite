@@ -104,6 +104,67 @@ pub fn build_group_sharescreen_params(group_id: &str, call_id: u32, enabled: boo
     ])
 }
 
+/// Wire-accurate payload builder for `/api/voicecall/group/join` (`12043`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors upstream 12043 group join wire payload fields"
+)]
+pub fn build_group_join_sfu_params(
+    user_id: &str,
+    call_id: u32,
+    host_call: &str,
+    status: i32,
+    src_join_call: i32,
+    audio_state: i32,
+    video_state: i32,
+    data: Value,
+) -> Value {
+    wire::obj(&[
+        ("userId", Value::String(user_id.to_string())),
+        ("callId", Value::from(call_id)),
+        ("hostCall", Value::String(host_call.to_string())),
+        ("status", Value::from(status)),
+        ("srcJoinCall", Value::from(src_join_call)),
+        ("audiostate", Value::from(audio_state)),
+        ("videostate", Value::from(video_state)),
+        ("data", data),
+    ])
+}
+
+/// Wire-accurate payload builder for `/api/voicecall/group/sharescreen` (`12044`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors upstream 12044 group sharescreen wire payload fields"
+)]
+pub fn build_group_sharescreen_sfu_params(
+    user_id: &str,
+    call_id: u32,
+    host_call: &str,
+    status: i32,
+    audio_state: i32,
+    video_state: i32,
+    data: Value,
+) -> Value {
+    wire::obj(&[
+        ("userId", Value::String(user_id.to_string())),
+        ("callId", Value::from(call_id)),
+        ("hostCall", Value::String(host_call.to_string())),
+        ("status", Value::from(status)),
+        ("audiostate", Value::from(audio_state)),
+        ("videostate", Value::from(video_state)),
+        ("data", data),
+    ])
+}
+
+/// Wire-accurate payload builder for `/api/voicecall/requestsharescreen` (`12064`).
+pub fn build_request_sharescreen_params(uid_to: &str, call_id: u32, status: i32) -> Value {
+    wire::obj(&[
+        ("uidTo", Value::String(uid_to.to_string())),
+        ("callId", Value::from(call_id)),
+        ("status", Value::from(status)),
+    ])
+}
+
 /// Basic payload builder for `/api/voicecall/group/adduser` (`12435`).
 pub fn build_group_add_user_params(group_id: &str, call_id: u32, user_ids: &[String]) -> Value {
     wire::obj(&[
@@ -177,6 +238,13 @@ pub enum GroupCallEvent {
         is_video: bool,
     },
     AcceptJoin,
+    ScreenShareChanged {
+        group_id: String,
+        call_id: u32,
+        sharer_id: String,
+        share_screen_id: Option<String>,
+        enabled: bool,
+    },
     Leave {
         call_id: Option<u32>,
     },
@@ -211,6 +279,33 @@ impl GroupCallEvent {
                 call_id: call_id?,
                 is_video,
             }),
+            "sharescreen" => {
+                let sharer_id = data
+                    .get("userId")
+                    .or_else(|| data.get("sharerId"))
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })?;
+                let share_screen_id = data
+                    .get("shareScreenId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string);
+                let enabled = data
+                    .get("isShareScreen")
+                    .or_else(|| data.get("status"))
+                    .and_then(Value::as_i64)
+                    .is_some_and(|v| v != 0);
+                Some(Self::ScreenShareChanged {
+                    group_id: group_id?,
+                    call_id: call_id?,
+                    sharer_id,
+                    share_screen_id,
+                    enabled,
+                })
+            }
             "endcall" | "cancel" | "finish" => Some(Self::Leave { call_id }),
             _ => None,
         }
@@ -404,10 +499,44 @@ pub async fn group_join(
     call_id: u32,
     is_video: bool,
 ) -> anyhow::Result<super::signaling::CallSignalWireData> {
-    post_group_cmd(
+    super::signaling::get_voicecall(
         session,
-        12043,
+        crate::registry::voice_call::GROUP_JOIN,
         build_group_join_params(group_id, call_id, is_video),
+        true,
+    )
+    .await
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors upstream 12043 group join wire payload fields"
+)]
+pub async fn group_join_sfu(
+    session: &crate::session::Session,
+    user_id: &str,
+    call_id: u32,
+    host_call: &str,
+    status: i32,
+    src_join_call: i32,
+    audio_state: i32,
+    video_state: i32,
+    data: Value,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    super::signaling::get_voicecall(
+        session,
+        crate::registry::voice_call::GROUP_JOIN,
+        build_group_join_sfu_params(
+            user_id,
+            call_id,
+            host_call,
+            status,
+            src_join_call,
+            audio_state,
+            video_state,
+            data,
+        ),
+        true,
     )
     .await
 }
@@ -418,10 +547,57 @@ pub async fn group_sharescreen(
     call_id: u32,
     enabled: bool,
 ) -> anyhow::Result<super::signaling::CallSignalWireData> {
-    post_group_cmd(
+    super::signaling::get_voicecall(
         session,
-        12044,
+        crate::registry::voice_call::GROUP_SHARE_SCREEN,
         build_group_sharescreen_params(group_id, call_id, enabled),
+        true,
+    )
+    .await
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors upstream 12044 group sharescreen wire payload fields"
+)]
+pub async fn group_sharescreen_sfu(
+    session: &crate::session::Session,
+    user_id: &str,
+    call_id: u32,
+    host_call: &str,
+    status: i32,
+    audio_state: i32,
+    video_state: i32,
+    data: Value,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    super::signaling::get_voicecall(
+        session,
+        crate::registry::voice_call::GROUP_SHARE_SCREEN,
+        build_group_sharescreen_sfu_params(
+            user_id,
+            call_id,
+            host_call,
+            status,
+            audio_state,
+            video_state,
+            data,
+        ),
+        true,
+    )
+    .await
+}
+
+pub async fn request_sharescreen(
+    session: &crate::session::Session,
+    uid_to: &str,
+    call_id: u32,
+    status: i32,
+) -> anyhow::Result<super::signaling::CallSignalWireData> {
+    super::signaling::get_voicecall(
+        session,
+        crate::registry::voice_call::REQUEST_SHARE_SCREEN,
+        build_request_sharescreen_params(uid_to, call_id, status),
+        true,
     )
     .await
 }
