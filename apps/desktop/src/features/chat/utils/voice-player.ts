@@ -2,7 +2,7 @@
  * Pure formatting, playback speed cycling, and single-active-player coordination (#329).
  */
 
-import { VOICE_PLAYBACK_SPEEDS } from "./voice-player.constants";
+import { MIN_VOICE_RECORDING_MS, VOICE_PLAYBACK_SPEEDS } from "./voice-player.constants";
 
 export function formatVoiceDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) {
@@ -23,7 +23,27 @@ export function nextVoicePlaybackSpeed(current: number): 1 | 1.5 | 2 {
 }
 
 export function isValidRecordingDurationMs(durationMs: number): boolean {
-  return Number.isFinite(durationMs) && durationMs >= 300;
+  return Number.isFinite(durationMs) && durationMs >= MIN_VOICE_RECORDING_MS;
+}
+
+export function isSafeVoiceAudioUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return Boolean(parsed.hostname);
+    }
+    if (parsed.protocol === "blob:") {
+      return true;
+    }
+    if (parsed.protocol === "asset:") {
+      return !trimmed.includes("..") && parsed.hostname === "localhost";
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 let activePlayer: { id: string; pause: () => void } | null = null;

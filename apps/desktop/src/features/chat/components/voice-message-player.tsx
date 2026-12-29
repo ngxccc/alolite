@@ -5,6 +5,7 @@ import { Slider } from "@/shared/ui/slider";
 import {
   claimActiveVoicePlayer,
   formatVoiceDuration,
+  isSafeVoiceAudioUrl,
   nextVoicePlaybackSpeed,
   releaseActiveVoicePlayer,
 } from "@/features/chat/utils/voice-player";
@@ -34,6 +35,10 @@ export function VoiceMessagePlayer({ src, durationSecs = 0 }: VoiceMessagePlayer
   }, [playerId]);
 
   useEffect(() => {
+    if (!isSafeVoiceAudioUrl(src)) {
+      audioRef.current = null;
+      return;
+    }
     const audio = new Audio(src);
     audio.playbackRate = speedRef.current;
     audioRef.current = audio;
@@ -49,15 +54,21 @@ export function VoiceMessagePlayer({ src, durationSecs = 0 }: VoiceMessagePlayer
       setCurrentTime(0);
       releaseActiveVoicePlayer(playerId);
     };
+    const onError = () => {
+      setPlaying(false);
+      releaseActiveVoicePlayer(playerId);
+    };
 
     audio.addEventListener("loadedmetadata", onLoaded);
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("ended", onEnded);
+    audio.addEventListener("error", onError);
 
     return () => {
       audio.removeEventListener("loadedmetadata", onLoaded);
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("ended", onEnded);
+      audio.removeEventListener("error", onError);
       audio.pause();
       releaseActiveVoicePlayer(playerId);
       audioRef.current = null;
@@ -109,6 +120,7 @@ export function VoiceMessagePlayer({ src, durationSecs = 0 }: VoiceMessagePlayer
           min={0}
           max={maxDuration}
           step={0.1}
+          disabled={duration <= 0}
           aria-label="Tiến độ phát tin nhắn thoại"
           value={[Math.min(currentTime, maxDuration)]}
           onValueChange={(vals: unknown) => {

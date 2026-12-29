@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import {
   claimActiveVoicePlayer,
   formatVoiceDuration,
+  isSafeVoiceAudioUrl,
   isValidRecordingDurationMs,
   nextVoicePlaybackSpeed,
   releaseActiveVoicePlayer,
@@ -23,11 +24,20 @@ describe("voice-player (#329)", () => {
     expect(nextVoicePlaybackSpeed(3)).toBe(1);
   });
 
-  it("rejects empty or ultra-short recordings under 300 ms", () => {
+  it("rejects empty or ultra-short recordings under 200 ms", () => {
     expect(isValidRecordingDurationMs(0)).toBe(false);
-    expect(isValidRecordingDurationMs(120)).toBe(false);
-    expect(isValidRecordingDurationMs(300)).toBe(true);
+    expect(isValidRecordingDurationMs(199)).toBe(false);
+    expect(isValidRecordingDurationMs(200)).toBe(true);
     expect(isValidRecordingDurationMs(4200)).toBe(true);
+  });
+
+  it("allows only safe voice audio URL schemes", () => {
+    expect(isSafeVoiceAudioUrl("https://cdn.example/v.aac")).toBe(true);
+    expect(isSafeVoiceAudioUrl("blob:https://app.local/123")).toBe(true);
+    expect(isSafeVoiceAudioUrl("asset://localhost/voice.m4a")).toBe(true);
+    expect(isSafeVoiceAudioUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeVoiceAudioUrl("file:///etc/passwd")).toBe(false);
+    expect(isSafeVoiceAudioUrl("asset://localhost/../secret.wav")).toBe(false);
   });
 
   it("pauses previously active voice player when another player starts", () => {
