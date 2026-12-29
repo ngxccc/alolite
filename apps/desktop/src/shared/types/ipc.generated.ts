@@ -1029,6 +1029,12 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	speaker_level: number,
 	mic_gain_pct: number,
 	speaker_gain_pct: number,
+} } | { type: "GroupScreenShareChanged"; payload: {
+	group_id?: string | null,
+	call_id?: number | null,
+	active_sharer_id?: string | null,
+	active_share_screen_id?: string | null,
+	conflict_sharer_id?: string | null,
 } } | { type: "PollCreated"; payload: {
 	poll: PollDetail,
 } } | { type: "PollDetailLoaded"; payload: {

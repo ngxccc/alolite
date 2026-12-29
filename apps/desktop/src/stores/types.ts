@@ -475,6 +475,10 @@ export interface BusinessState {
 }
 
 export type CallStateSnapshot = Extract<CoreEventDto, { type: "CallStateChanged" }>["payload"];
+export type GroupScreenShareSnapshot = Extract<
+  CoreEventDto,
+  { type: "GroupScreenShareChanged" }
+>["payload"];
 
 export interface ContactsStoreState {
   contactsSubTab: ContactsSubTab;
@@ -640,4 +644,5 @@ export interface GroupCallParticipant {
   avatarUrl?: string | null;
   muted?: boolean;
   cameraOn?: boolean;
+  isSharingScreen?: boolean;
 }

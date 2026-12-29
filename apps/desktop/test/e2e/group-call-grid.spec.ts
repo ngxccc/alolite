@@ -102,6 +102,71 @@ describe("Desktop UI E2E — Group Call Grid & Lifecycle Reset", () => {
       expect(hasThreeColGrid).toBe(true);
 
       await emitCoreEvent(page, {
+        type: "GroupScreenShareChanged",
+        payload: {
+          group_id: "g-e2e-1",
+          call_id: 4242,
+          active_sharer_id: "u1",
+          active_share_screen_id: "ss-1",
+          conflict_sharer_id: null,
+        },
+      });
+
+      await page.waitForFunction(
+        () => document.body.textContent.includes("Đang chia sẻ màn hình"),
+        undefined,
+        { timeout: 5_000 },
+      );
+
+      const badgeCheck = await page.evaluate(() => {
+        const tiles = [...document.querySelectorAll(".grid.grid-cols-3 > div")];
+        const sharingTiles = tiles.filter((el) => el.textContent.includes("Đang chia sẻ màn hình"));
+        return {
+          count: sharingTiles.length,
+          owner: sharingTiles[0]?.textContent ?? "",
+        };
+      });
+      expect(badgeCheck.count).toBe(1);
+      expect(badgeCheck.owner).toContain("Minh Anh");
+
+      // Single-sharer conflict keeps the badge strictly on Minh Anh's tile.
+      await emitCoreEvent(page, {
+        type: "GroupScreenShareChanged",
+        payload: {
+          group_id: "g-e2e-1",
+          call_id: 4242,
+          active_sharer_id: "u1",
+          active_share_screen_id: "ss-1",
+          conflict_sharer_id: "u2",
+        },
+      });
+
+      const conflictCheck = await page.evaluate(async (storeUrl: string) => {
+        const mod = (await import(storeUrl)) as {
+          useCallStore: {
+            getState: () => {
+              groupScreenShare: {
+                active_sharer_id?: string | null;
+                conflict_sharer_id?: string | null;
+              } | null;
+            };
+          };
+        };
+        const tiles = [...document.querySelectorAll(".grid.grid-cols-3 > div")];
+        const sharingCount = tiles.filter((el) =>
+          el.textContent.includes("Đang chia sẻ màn hình"),
+        ).length;
+        return {
+          sharingCount,
+          active: mod.useCallStore.getState().groupScreenShare?.active_sharer_id,
+          conflict: mod.useCallStore.getState().groupScreenShare?.conflict_sharer_id,
+        };
+      }, "/src/stores/index.ts");
+      expect(conflictCheck.sharingCount).toBe(1);
+      expect(conflictCheck.active).toBe("u1");
+      expect(conflictCheck.conflict).toBe("u2");
+
+      await emitCoreEvent(page, {
         type: "CallStateChanged",
         payload: {
           phase: "idle",
@@ -123,13 +188,20 @@ describe("Desktop UI E2E — Group Call Grid & Lifecycle Reset", () => {
 
       await page.waitForFunction(() => !document.body.textContent.includes("Quốc Bảo"));
 
-      const remainingParticipants = await page.evaluate(async (storeUrl: string) => {
+      const remainingState = await page.evaluate(async (storeUrl: string) => {
         const mod = (await import(storeUrl)) as {
-          useCallStore: { getState: () => { groupParticipants: unknown[] } };
+          useCallStore: {
+            getState: () => { groupParticipants: unknown[]; groupScreenShare: unknown };
+          };
         };
-        return mod.useCallStore.getState().groupParticipants.length;
+        const s = mod.useCallStore.getState();
+        return {
+          participants: s.groupParticipants.length,
+          groupScreenShare: s.groupScreenShare,
+        };
       }, "/src/stores/index.ts");
-      expect(remainingParticipants).toBe(0);
+      expect(remainingState.participants).toBe(0);
+      expect(remainingState.groupScreenShare).toBeNull();
     } finally {
       await page.close();
     }

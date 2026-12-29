@@ -1,5 +1,5 @@
-import type { CallStateSnapshot, GroupCallParticipant } from "./types";
-export type { CallStateSnapshot, GroupCallParticipant } from "./types";
+import type { CallStateSnapshot, GroupCallParticipant, GroupScreenShareSnapshot } from "./types";
+export type { CallStateSnapshot, GroupCallParticipant, GroupScreenShareSnapshot } from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
@@ -43,7 +43,9 @@ interface CallStoreState {
   voiceCallSupported: boolean;
   voiceCallReason: string | null;
   groupParticipants: GroupCallParticipant[];
+  groupScreenShare: GroupScreenShareSnapshot | null;
   setGroupParticipants: (participants: GroupCallParticipant[]) => void;
+  applyGroupScreenShare: (snapshot: GroupScreenShareSnapshot) => void;
   applyCallState: (snap: CallStateSnapshot) => void;
   setVideoStreamActive: (isLocal: boolean, active: boolean) => void;
   applyAudioLevels: (levels: {
@@ -120,10 +122,26 @@ export const useCallStore = create<CallStoreState>()(
     voiceCallSupported: true,
     voiceCallReason: null,
     groupParticipants: [],
+    groupScreenShare: null,
 
     setGroupParticipants: (participants) =>
       set((state) => {
-        state.groupParticipants = participants;
+        const activeSharer = state.groupScreenShare?.active_sharer_id ?? null;
+        state.groupParticipants = activeSharer
+          ? participants.map((p) => ({ ...p, isSharingScreen: p.id === activeSharer }))
+          : participants;
+      }),
+
+    applyGroupScreenShare: (snapshot) =>
+      set((state) => {
+        const hasContext = Boolean(
+          snapshot.group_id || snapshot.call_id || snapshot.active_sharer_id,
+        );
+        state.groupScreenShare = hasContext ? snapshot : null;
+        const activeSharer = snapshot.active_sharer_id ?? null;
+        for (const p of state.groupParticipants) {
+          p.isSharingScreen = activeSharer !== null && p.id === activeSharer;
+        }
       }),
 
     applyCallState: (snap) =>
@@ -153,6 +171,7 @@ export const useCallStore = create<CallStoreState>()(
           state.pipFullView = false;
           state.nativePipOpen = false;
           state.groupParticipants = [];
+          state.groupScreenShare = null;
         }
         state.peerMuted = snap.peer_muted;
         state.startedAtMs = snap.started_at_ms ?? null;
@@ -257,6 +276,7 @@ export const useCallStore = create<CallStoreState>()(
         state.micLevel = 0;
         state.speakerLevel = 0;
         state.groupParticipants = [];
+        state.groupScreenShare = null;
       }),
 
     startCall: async (peerId, peerName, peerAvatar) => {

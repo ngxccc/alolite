@@ -268,6 +268,9 @@ export function ActiveCallBar({
   const setPip = useCallStore((s) => s.setPip);
   const setNativePipOpen = useCallStore((s) => s.setNativePipOpen);
   const peerMuted = useCallStore((s) => s.peerMuted);
+  const groupScreenShareSharerId = useCallStore(
+    (s) => s.groupScreenShare?.active_sharer_id ?? null,
+  );
   const startedAtMs = useCallStore((s) => s.startedAtMs);
   const showToast = useUIStore((s) => s.showToast);
 
@@ -562,7 +565,7 @@ export function ActiveCallBar({
         </div>
       </div>
       {groupParticipants && groupParticipants.length > 0 && (
-        <GroupCallGrid participants={groupParticipants} />
+        <GroupCallGrid participants={groupParticipants} activeSharerId={groupScreenShareSharerId} />
       )}
       <VideoCallPip elapsedSecs={elapsedSecs} />
     </>
