@@ -97,7 +97,16 @@ fn write_file_atomic(dest: &Path, bytes: &[u8]) -> Result<()> {
         Ok(())
     })();
     if write_res.is_err() {
-        let _ = std::fs::remove_file(&tmp_path);
+        if let Err(err) = std::fs::remove_file(&tmp_path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return write_res.with_context(|| {
+                    format!(
+                        "additionally failed to remove temp export file {}: {err}",
+                        tmp_path.display()
+                    )
+                });
+            }
+        }
     }
     write_res
 }
@@ -214,7 +223,9 @@ mod tests {
             std::env::temp_dir().join(format!("alolite-export-val-test-{}", std::process::id()));
         let data_dir = base.join("app-data");
         let out_dir = base.join("exports");
-        let _ = std::fs::remove_dir_all(&base);
+        if base.exists() {
+            std::fs::remove_dir_all(&base).unwrap();
+        }
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&out_dir).unwrap();
 
@@ -246,6 +257,6 @@ mod tests {
             assert!(validate_export_destination(&link, "json", &data_dir).is_err());
         }
 
-        let _ = std::fs::remove_dir_all(&base);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
