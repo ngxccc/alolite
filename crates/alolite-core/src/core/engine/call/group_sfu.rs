@@ -125,6 +125,7 @@ pub struct SsrcOpusDecoderMap {
     decoders: HashMap<u32, Box<dyn OpusDecoderBackend>>,
     factory: Box<dyn FnMut() -> Box<dyn OpusDecoderBackend> + Send>,
     pcm_buf: Vec<i16>,
+    warned_cap: bool,
 }
 
 impl Default for SsrcOpusDecoderMap {
@@ -142,6 +143,7 @@ impl SsrcOpusDecoderMap {
             decoders: HashMap::new(),
             factory: Box::new(factory),
             pcm_buf: vec![0_i16; MAX_OPUS_FRAME_SAMPLES],
+            warned_cap: false,
         }
     }
 
@@ -151,6 +153,16 @@ impl SsrcOpusDecoderMap {
         }
         if !self.decoders.contains_key(&ssrc) {
             if self.decoders.len() >= MAX_SSRC_DECODERS {
+                if !self.warned_cap {
+                    self.warned_cap = true;
+                    alolite_common::logger::log_tag(
+                        "call::group",
+                        alolite_common::logger::LogLevel::Warn,
+                        &format!(
+                            "SSRC Opus decoder cap ({MAX_SSRC_DECODERS}) reached; dropping new stream {ssrc}"
+                        ),
+                    );
+                }
                 return None;
             }
             let dec = (self.factory)();

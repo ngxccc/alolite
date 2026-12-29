@@ -156,7 +156,7 @@ impl CallManager {
     }
 
     /// Sends `12043` (`/api/voicecall/group/join`), transitions the group session to
-    /// [`GroupCallState::Joined`], and starts the live [`GroupSfuMediaRuntime`].
+    /// [`GroupCallState::Joined`], and starts the live [`GroupSfuMediaRuntime`] with PCM16 decoding.
     pub async fn join_group_call_sfu(
         &self,
         req: GroupJoinSfuRequest,
@@ -164,6 +164,46 @@ impl CallManager {
         sfu_addr: SocketAddr,
         srtp: SrtpContext,
     ) -> Result<()> {
+        self.join_group_call_with_runtime(
+            req,
+            sfu_socket,
+            sfu_addr,
+            srtp,
+            GroupSfuMediaRuntime::start,
+        )
+        .await
+    }
+
+    /// Sends `12043` (`/api/voicecall/group/join`), transitions the group session to
+    /// [`GroupCallState::Joined`], and starts the live [`GroupSfuMediaRuntime`] with per-SSRC Opus decoding.
+    pub async fn join_group_call_sfu_opus(
+        &self,
+        req: GroupJoinSfuRequest,
+        sfu_socket: UdpSocket,
+        sfu_addr: SocketAddr,
+        srtp: SrtpContext,
+    ) -> Result<()> {
+        self.join_group_call_with_runtime(
+            req,
+            sfu_socket,
+            sfu_addr,
+            srtp,
+            GroupSfuMediaRuntime::start_with_opus,
+        )
+        .await
+    }
+
+    async fn join_group_call_with_runtime<F>(
+        &self,
+        req: GroupJoinSfuRequest,
+        sfu_socket: UdpSocket,
+        sfu_addr: SocketAddr,
+        srtp: SrtpContext,
+        start_runtime: F,
+    ) -> Result<()>
+    where
+        F: FnOnce(UdpSocket, SocketAddr, SrtpContext) -> GroupSfuMediaRuntime,
+    {
         let is_video = req.video_state != 0;
         let muted = req.audio_state == 0;
         let user_id = req.user_id.clone();
@@ -172,7 +212,7 @@ impl CallManager {
 
         self.join_group_call(req).await?;
 
-        let runtime = Arc::new(GroupSfuMediaRuntime::start(sfu_socket, sfu_addr, srtp));
+        let runtime = Arc::new(start_runtime(sfu_socket, sfu_addr, srtp));
         {
             let mut guard = self
                 .state
@@ -477,6 +517,18 @@ impl CoreEngine {
     ) -> Result<()> {
         self.call_manager
             .join_group_call_sfu(req, sfu_socket, sfu_addr, srtp)
+            .await
+    }
+
+    pub async fn join_group_call_sfu_opus(
+        &self,
+        req: GroupJoinSfuRequest,
+        sfu_socket: UdpSocket,
+        sfu_addr: SocketAddr,
+        srtp: SrtpContext,
+    ) -> Result<()> {
+        self.call_manager
+            .join_group_call_sfu_opus(req, sfu_socket, sfu_addr, srtp)
             .await
     }
 

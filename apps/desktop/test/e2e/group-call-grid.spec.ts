@@ -5,7 +5,7 @@ import {
   createFixtureThread,
   createLoggedInBootstrapSnapshot,
 } from "../helpers/chat-fixtures";
-import { emitCoreEvent, installTauriMock } from "../helpers/tauri-mock.helper";
+import { emitCoreEvent, getRecordedIpcCalls, installTauriMock } from "../helpers/tauri-mock.helper";
 import { startViteTestServer, type ViteTestServer } from "../helpers/vite-server.helper";
 
 describe("Desktop UI E2E — Group Call Grid & Lifecycle Reset", () => {
@@ -334,6 +334,88 @@ describe("Desktop UI E2E — Group Call Grid & Lifecycle Reset", () => {
           timeout: 5_000,
         },
       );
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  test("dispatches StartGroupCall and LeaveGroupCall IPC payloads through Tauri mock", async () => {
+    const alice = createFixtureThread("u_alice", "Alice Nguyen", 1_710_000_010_000, [
+      createFixtureMessage({
+        id: "m_group_ipc",
+        sender: "Alice Nguyen",
+        text: "Test group call IPC",
+        ts: 1_710_000_010_000,
+      }),
+    ]);
+
+    const page = await browser!.newPage();
+    try {
+      await installTauriMock(page, {
+        bootstrap: createLoggedInBootstrapSnapshot([alice]),
+      });
+      await page.goto(server!.baseUrl, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(
+        () => document.body.textContent.includes("Alice Nguyen"),
+        undefined,
+        { timeout: 10_000 },
+      );
+
+      await page.evaluate(async () => {
+        const ipcPath = "/src/shared/api/ipc.ts";
+        const mod = (await import(ipcPath)) as {
+          ipc: {
+            startGroupCall: (
+              groupId: string,
+              callId: number,
+              memberIds: string[],
+              isVideo?: boolean,
+            ) => Promise<void>;
+            leaveGroupCall: (groupId: string, callId: number) => Promise<void>;
+          };
+        };
+        await mod.ipc.startGroupCall("g-e2e-1", 4242, ["u1", "u2"], true);
+        await mod.ipc.leaveGroupCall("g-e2e-1", 4242);
+      });
+
+      const calls = await getRecordedIpcCalls(page);
+      const groupCalls = calls.filter(
+        (call) =>
+          call.cmd === "dispatch_command" &&
+          typeof call.args.cmd === "object" &&
+          call.args.cmd !== null &&
+          ((call.args.cmd as { type?: string }).type === "StartGroupCall" ||
+            (call.args.cmd as { type?: string }).type === "LeaveGroupCall"),
+      );
+
+      expect(groupCalls).toEqual([
+        {
+          cmd: "dispatch_command",
+          args: {
+            cmd: {
+              type: "StartGroupCall",
+              payload: {
+                group_id: "g-e2e-1",
+                call_id: 4242,
+                member_ids: ["u1", "u2"],
+                is_video: true,
+              },
+            },
+          },
+        },
+        {
+          cmd: "dispatch_command",
+          args: {
+            cmd: {
+              type: "LeaveGroupCall",
+              payload: {
+                group_id: "g-e2e-1",
+                call_id: 4242,
+              },
+            },
+          },
+        },
+      ]);
     } finally {
       await page.close();
     }
