@@ -73,6 +73,16 @@ describe("pr-feat-e2e-gate", () => {
     expect(validExempt.exemptReason).toContain("WIP scaffolding");
   });
 
+  test("ignores E2E-Exempt lines inside HTML comments", () => {
+    const commentedExempt = evaluateFeatE2eGate({
+      prTitle: "feat(call): add video stats",
+      prBody: "<!--\nE2E-Exempt: Template placeholder that should never bypass the gate\n-->",
+      changedFiles: ["crates/alolite-core/src/core/engine/call/mod.rs"],
+    });
+    expect(commentedExempt.ok).toBe(false);
+    expect(commentedExempt.exemptReason).toBeNull();
+  });
+
   test("fails closed when --base is missing or git diff fails", () => {
     expect(() => getChangedFiles("", "HEAD", process.cwd())).toThrow(/Missing required --base/);
     expect(() =>

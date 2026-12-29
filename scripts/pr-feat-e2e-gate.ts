@@ -54,8 +54,27 @@ function isDesktopE2eFile(filePath: string): boolean {
   return /^apps\/desktop\/test\/e2e\/.+\.spec\.ts$/.test(filePath);
 }
 
+function stripHtmlComments(text: string): string {
+  const chunks: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf("<!--", cursor);
+    if (start === -1) {
+      chunks.push(text.slice(cursor));
+      break;
+    }
+    chunks.push(text.slice(cursor, start));
+    const end = text.indexOf("-->", start + 4);
+    if (end === -1) {
+      break;
+    }
+    cursor = end + 3;
+  }
+  return chunks.join("");
+}
+
 export function extractExemptReason(prBody: string): string | null {
-  const match = EXEMPT_LINE_RE.exec(prBody);
+  const match = EXEMPT_LINE_RE.exec(stripHtmlComments(prBody));
   if (!match) {
     return null;
   }

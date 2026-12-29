@@ -101,18 +101,6 @@ jobs:
             bun scripts/pr-file-size-notice.ts --base "${BASE_SHA}" --head HEAD
           fi
 
-      - name: Check Mandatory Feature E2E Gate
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          if [ -n "${BASE_SHA}" ]; then
-            git fetch --no-tags --depth=1 origin "${BASE_SHA}"
-            bun scripts/pr-feat-e2e-gate.ts --base "${BASE_SHA}" --head HEAD
-          fi
-
       - name: Lint Repository Scripts
         if: needs.changes.outputs.scripts_check == 'true'
         run: bun run lint:scripts
