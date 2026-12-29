@@ -1,5 +1,6 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import { loadExtensions, syncEnabledCssStyles } from "@/shared/utils/userscripts";
 import "./styles/inter-font.css";
 import { App } from "./app";
 import "./styles/globals.css";
@@ -11,6 +12,7 @@ const CallPipWindow = lazy(() =>
 );
 
 if (typeof document !== "undefined") {
+  syncEnabledCssStyles(loadExtensions());
   const rootEl = document.documentElement;
   const setModality = (mode: "keyboard" | "pointer") => {
     rootEl.dataset.inputModality = mode;

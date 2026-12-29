@@ -3,6 +3,7 @@ import type { Thread } from "@/shared/types/ipc.generated";
 import { useAuthStore } from "./use-auth-store";
 import { useChatStore } from "./use-chat-store";
 import { useUIStore } from "./use-ui-store";
+import { loadCaptureDelayPrefs, waitForCaptureDelay } from "@/shared/utils/capture-delay-prefs";
 
 export function isThreadSendLocked(thread: Thread): boolean {
   return (
@@ -64,7 +65,11 @@ export function stageCapturedScreenshot(payload: CapturedScreenshot): boolean {
   return true;
 }
 
-export async function triggerRegionScreenshot(): Promise<boolean> {
+export async function triggerRegionScreenshot(options?: {
+  hideWindow?: boolean;
+  delayMs?: number;
+  signal?: AbortSignal;
+}): Promise<boolean> {
   const chat = useChatStore.getState();
   if (chat.screenshotCapturing) {
     return false;
@@ -72,6 +77,15 @@ export async function triggerRegionScreenshot(): Promise<boolean> {
 
   chat.setScreenshotCapturing(true);
   try {
+    const delayMs =
+      options?.delayMs ??
+      (options?.hideWindow
+        ? loadCaptureDelayPrefs().hideWindowMs
+        : loadCaptureDelayPrefs().withWindowMs);
+    const completed = await waitForCaptureDelay(delayMs, options?.signal);
+    if (!completed) {
+      return false;
+    }
     const captured = await getIpcClient().captureRegionScreenshot();
     if (!captured) {
       return false;

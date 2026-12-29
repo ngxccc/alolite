@@ -746,6 +746,22 @@ impl CoreEngine {
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::StopCallMicTest => self.stop_call_mic_test(),
+            CoreCommand::StartGroupCall {
+                group_id,
+                call_id,
+                member_ids,
+                is_video,
+            } => {
+                self.require_authenticated().await?;
+                self.start_group_call(group_id, call_id, member_ids, is_video)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            CoreCommand::LeaveGroupCall { group_id, call_id } => {
+                self.leave_group_call(&group_id, call_id)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
             other => return Ok(Some(other)),
         }
         Ok(None)

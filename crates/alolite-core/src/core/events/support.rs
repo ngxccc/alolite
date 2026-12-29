@@ -2,6 +2,17 @@ use serde::Serialize;
 
 use super::CoreEvent;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "typegen", derive(specta::Type))]
+pub struct GroupCallParticipantDto {
+    pub id: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub muted: bool,
+    pub video_enabled: bool,
+    pub is_sharing_screen: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "typegen", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]

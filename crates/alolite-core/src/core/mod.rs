@@ -6,6 +6,7 @@ pub mod settings;
 pub mod stickers;
 
 pub use alolite_call_media::engine::CallAudioMode;
+pub use alolite_storage::usage::StorageUsageBreakdown;
 pub use autoreply::{
     load_autoreply_rules, match_autoreply_rule, save_autoreply_rules, AutoReplyRule,
     AutoReplyRuleSet,

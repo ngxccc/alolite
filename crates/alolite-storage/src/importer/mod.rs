@@ -92,7 +92,6 @@ pub fn import_history_from_path_with_keyring(
     let mut files_to_import = Vec::new();
     if src.is_dir() {
         for candidate in [
-            alolite_common::data_dir::LEGACY_HISTORY_DB_FILENAME,
             "ctdozlite_history.db",
             alolite_common::data_dir::THREADS_CACHE_FILENAME,
             "export.json",

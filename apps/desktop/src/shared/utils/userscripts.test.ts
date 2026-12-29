@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import {
   classifyExtensionKind,
   createGmStorageShim,
+  disableAllCssItems,
+  hasUnsafeExternalCssUrl,
   parseUserscriptMetadata,
   removeExtensionItem,
   toggleExtensionItem,
@@ -90,5 +92,24 @@ describe("userscripts (#369)", () => {
 
     const removed = removeExtensionItem(toggled, "1");
     expect(removed.map((i) => i.id)).toEqual(["2"]);
+
+    const disabledCss = disableAllCssItems(items);
+    expect(disabledCss[0]?.enabled).toBe(false);
+  });
+
+  it("flags external URLs and @import rules in custom CSS", () => {
+    expect(hasUnsafeExternalCssUrl("body { background: url('https://evil.example/x.png'); }")).toBe(
+      true,
+    );
+    expect(hasUnsafeExternalCssUrl("@import 'https://evil.example/a.css';")).toBe(true);
+    expect(hasUnsafeExternalCssUrl("body { color: var(--foreground); }")).toBe(false);
+  });
+
+  it("rejects prototype keys in GM storage shim", () => {
+    const backing: Record<string, Record<string, unknown>> = {};
+    expect(() => createGmStorageShim("__proto__", backing)).toThrow();
+    const shim = createGmStorageShim("ext-safe", backing);
+    shim.GM_setValue("constructor", "bad");
+    expect(shim.GM_getValue("constructor", "fallback")).toBe("fallback");
   });
 });

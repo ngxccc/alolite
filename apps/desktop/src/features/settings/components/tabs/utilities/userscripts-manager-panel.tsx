@@ -11,6 +11,8 @@ import {
 } from "@/shared/utils/userscripts.constants";
 import {
   classifyExtensionKind,
+  disableAllCssItems,
+  hasUnsafeExternalCssUrl,
   loadExtensions,
   parseUserscriptMetadata,
   removeExtensionItem,
@@ -24,14 +26,24 @@ export function UserscriptsManagerPanel() {
   const showToast = useUIStore((s) => s.showToast);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [items, setItems] = useState(() => loadExtensions());
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
 
   useEffect(() => {
     syncEnabledCssStyles(items);
   }, [items]);
 
-  const commit = (next: typeof items) => {
+  const hasEnabledCss = items.some((item) => item.kind === "css" && item.enabled);
+
+  const commit = (updater: (prev: typeof items) => typeof items): boolean => {
+    const next = updater(itemsRef.current);
+    if (!saveExtensions(next)) {
+      showToast("Không thể lưu tiện ích (có thể vượt quá dung lượng bộ nhớ cục bộ).", "error");
+      return false;
+    }
+    itemsRef.current = next;
     setItems(next);
-    saveExtensions(next);
+    return true;
   };
 
   const handleImportFile = (file: File | undefined) => {
@@ -58,12 +70,23 @@ export function UserscriptsManagerPanel() {
         version: meta.version,
         description: meta.description,
         author: meta.author,
-        enabled: kind === "css",
+        enabled: false,
         source,
         addedAt: Date.now(),
       };
-      commit([nextItem, ...items]);
-      showToast(`Đã thêm ${kind === "css" ? "CSS" : "userscript"} "${meta.name}".`, "success");
+      const ok = commit((prev) => [nextItem, ...prev]);
+      if (!ok) return;
+      if (kind === "css" && hasUnsafeExternalCssUrl(source)) {
+        showToast(
+          `Đã thêm "${meta.name}" (đang tắt). Cảnh báo: CSS chứa URL ngoài hoặc @import.`,
+          "info",
+        );
+      } else {
+        showToast(
+          `Đã thêm ${kind === "css" ? "CSS" : "userscript"} "${meta.name}" (đang tắt).`,
+          "success",
+        );
+      }
     });
     reader.addEventListener("error", () => {
       showToast("Không thể đọc tệp tiện ích đã chọn.", "error");
@@ -74,9 +97,23 @@ export function UserscriptsManagerPanel() {
   return (
     <>
       <SectionHeading
-        description="Quản lý tệp CSS tùy chỉnh và userscript (.js / .user.js / .css) lưu cục bộ."
+        description="Quản lý tệp CSS tùy chỉnh và userscript (.js / .user.js / .css) lưu cục bộ. Tệp mới mặc định tắt; chỉ CSS được áp dụng khi bật."
         action={
-          <>
+          <div className="flex items-center gap-2">
+            {hasEnabledCss ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (commit((prev) => disableAllCssItems(prev))) {
+                    showToast("Đã tắt toàn bộ CSS tùy chỉnh.", "success");
+                  }
+                }}
+              >
+                Tắt tất cả CSS
+              </Button>
+            ) : null}
             <Input
               ref={fileInputRef}
               id="ext-import-file"
@@ -97,7 +134,7 @@ export function UserscriptsManagerPanel() {
               <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
               Nhập tệp
             </Button>
-          </>
+          </div>
         }
       >
         Userscripts &amp; CSS tùy chỉnh
@@ -115,9 +152,14 @@ export function UserscriptsManagerPanel() {
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <Switch
                     checked={item.enabled}
-                    aria-label={`Bật hoặc tắt ${item.name}`}
+                    disabled={item.kind === "userscript"}
+                    aria-label={
+                      item.kind === "userscript"
+                        ? `${item.name} (chưa hỗ trợ chạy JS)`
+                        : `Bật hoặc tắt ${item.name}`
+                    }
                     onCheckedChange={(checked) =>
-                      commit(toggleExtensionItem(items, item.id, checked))
+                      commit((prev) => toggleExtensionItem(prev, item.id, checked))
                     }
                   />
                   <div className="min-w-0 flex-1">
@@ -128,6 +170,16 @@ export function UserscriptsManagerPanel() {
                       <Badge variant="secondary" className="text-[10px] uppercase">
                         {item.kind === "css" ? "CSS" : "JS"}
                       </Badge>
+                      {item.kind === "userscript" ? (
+                        <Badge variant="outline" className="text-[10px]">
+                          Chưa chạy
+                        </Badge>
+                      ) : null}
+                      {item.kind === "css" && hasUnsafeExternalCssUrl(item.source) ? (
+                        <Badge variant="outline" className="text-[10px] text-warning">
+                          URL ngoài
+                        </Badge>
+                      ) : null}
                       <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
                         v{item.version}
                       </span>
@@ -144,8 +196,9 @@ export function UserscriptsManagerPanel() {
                   aria-label={`Xóa ${item.name}`}
                   className="shrink-0 text-muted-foreground hover:text-destructive"
                   onClick={() => {
-                    commit(removeExtensionItem(items, item.id));
-                    showToast(`Đã xóa "${item.name}".`, "success");
+                    if (commit((prev) => removeExtensionItem(prev, item.id))) {
+                      showToast(`Đã xóa "${item.name}".`, "success");
+                    }
                   }}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

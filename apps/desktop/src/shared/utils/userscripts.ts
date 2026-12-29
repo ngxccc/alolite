@@ -68,28 +68,58 @@ export function parseUserscriptMetadata(source: string, fallbackName: string): E
   return meta;
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const EXTERNAL_CSS_URL_RE = /(?:@import\b|url\(\s*['"]?\s*https?:)/i;
+
+export function hasUnsafeExternalCssUrl(cssText: string): boolean {
+  return EXTERNAL_CSS_URL_RE.test(cssText);
+}
+
+function findStyleElementByExtId(styleId: string): HTMLStyleElement | null {
+  if (typeof document === "undefined") return null;
+  const existing = document.head.querySelectorAll<HTMLStyleElement>("style[data-alolite-ext]");
+  for (const el of existing) {
+    if (el.getAttribute("data-alolite-ext") === styleId) {
+      return el;
+    }
+  }
+  return null;
+}
+
 export function createGmStorageShim(
   extensionId: string,
   backing: Record<string, Record<string, unknown>>,
 ) {
+  if (FORBIDDEN_KEYS.has(extensionId)) {
+    throw new Error("Invalid extension ID");
+  }
   const ensureBucket = () => {
-    backing[extensionId] ??= {};
-    return backing[extensionId];
+    if (!Object.prototype.hasOwnProperty.call(backing, extensionId)) {
+      backing[extensionId] = Object.create(null) as Record<string, unknown>;
+    }
+    return backing[extensionId]!;
   };
 
   return {
     GM_getValue<T>(key: string, defaultValue: T): T {
-      const bucket = backing[extensionId];
-      if (!bucket || !(key in bucket)) {
+      if (FORBIDDEN_KEYS.has(key)) return defaultValue;
+      const bucket = Object.prototype.hasOwnProperty.call(backing, extensionId)
+        ? backing[extensionId]
+        : undefined;
+      if (!bucket || !Object.prototype.hasOwnProperty.call(bucket, key)) {
         return defaultValue;
       }
       return bucket[key] as T;
     },
     GM_setValue(key: string, value: unknown): void {
+      if (FORBIDDEN_KEYS.has(key)) return;
       ensureBucket()[key] = value;
     },
     GM_deleteValue(key: string): void {
-      const bucket = backing[extensionId];
+      if (FORBIDDEN_KEYS.has(key)) return;
+      const bucket = Object.prototype.hasOwnProperty.call(backing, extensionId)
+        ? backing[extensionId]
+        : undefined;
       if (bucket) {
         delete bucket[key];
       }
@@ -99,8 +129,7 @@ export function createGmStorageShim(
 
 export function applyGmStyle(styleId: string, cssText: string): void {
   if (typeof document === "undefined") return;
-  const selector = `style[data-alolite-ext="${styleId}"]`;
-  let styleEl = document.head.querySelector<HTMLStyleElement>(selector);
+  let styleEl = findStyleElementByExtId(styleId);
   if (!styleEl) {
     styleEl = document.createElement("style");
     styleEl.setAttribute("data-alolite-ext", styleId);
@@ -110,8 +139,7 @@ export function applyGmStyle(styleId: string, cssText: string): void {
 }
 
 export function removeGmStyle(styleId: string): void {
-  if (typeof document === "undefined") return;
-  const existing = document.head.querySelector(`style[data-alolite-ext="${styleId}"]`);
+  const existing = findStyleElementByExtId(styleId);
   existing?.remove();
 }
 
@@ -141,6 +169,10 @@ export function toggleExtensionItem(
   return items.map((item) => (item.id === id ? { ...item, enabled } : item));
 }
 
+export function disableAllCssItems(items: readonly ExtensionItem[]): ExtensionItem[] {
+  return items.map((item) => (item.kind === "css" ? { ...item, enabled: false } : item));
+}
+
 export function removeExtensionItem(items: readonly ExtensionItem[], id: string): ExtensionItem[] {
   return items.filter((item) => item.id !== id);
 }
@@ -152,38 +184,64 @@ export function loadExtensions(): ExtensionItem[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is ExtensionItem =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof (item as ExtensionItem).id === "string" &&
-        typeof (item as ExtensionItem).source === "string",
-    );
+    return parsed.filter((item): item is ExtensionItem => {
+      if (!item || typeof item !== "object") return false;
+      const rec = item as Partial<ExtensionItem>;
+      return (
+        typeof rec.id === "string" &&
+        !FORBIDDEN_KEYS.has(rec.id) &&
+        (rec.kind === "css" || rec.kind === "userscript") &&
+        typeof rec.fileName === "string" &&
+        typeof rec.name === "string" &&
+        typeof rec.version === "string" &&
+        typeof rec.enabled === "boolean" &&
+        typeof rec.source === "string"
+      );
+    });
   } catch {
     return [];
   }
 }
 
-export function saveExtensions(items: readonly ExtensionItem[]): void {
+export function saveExtensions(items: readonly ExtensionItem[]): boolean {
   try {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(EXTENSIONS_STORAGE_KEY, JSON.stringify(items));
-    }
+    if (typeof window === "undefined") return false;
+    window.localStorage.setItem(EXTENSIONS_STORAGE_KEY, JSON.stringify(items));
+    return true;
   } catch {
-    // Ignore storage quota or sandbox errors; caller retains in-memory state.
+    return false;
   }
 }
 
 export function loadGmValuesStore(): Record<string, Record<string, unknown>> {
   try {
-    if (typeof window === "undefined") return {};
+    if (typeof window === "undefined")
+      return Object.create(null) as Record<string, Record<string, unknown>>;
     const raw = window.localStorage.getItem(GM_VALUES_STORAGE_KEY);
-    if (!raw) return {};
+    if (!raw) return Object.create(null) as Record<string, Record<string, unknown>>;
     const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, Record<string, unknown>>)
-      : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return Object.create(null) as Record<string, Record<string, unknown>>;
+    }
+    const result = Object.create(null) as Record<string, Record<string, unknown>>;
+    for (const [extId, bucket] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        FORBIDDEN_KEYS.has(extId) ||
+        !bucket ||
+        typeof bucket !== "object" ||
+        Array.isArray(bucket)
+      ) {
+        continue;
+      }
+      const cleanBucket = Object.create(null) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(bucket as Record<string, unknown>)) {
+        if (FORBIDDEN_KEYS.has(k)) continue;
+        cleanBucket[k] = v;
+      }
+      result[extId] = cleanBucket;
+    }
+    return result;
   } catch {
-    return {};
+    return Object.create(null) as Record<string, Record<string, unknown>>;
   }
 }

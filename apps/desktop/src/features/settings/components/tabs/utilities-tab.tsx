@@ -23,6 +23,8 @@ import { cn } from "cn";
 import { LogCleanupPanel } from "@/shared/components/log-cleanup-panel";
 import { RowDivider, SectionHeading, SettingCard, SettingsSubView, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
+import { CaptureDelayControls } from "./utilities/capture-delay-controls";
+import { StorageUsagePanel } from "./utilities/storage-usage-panel";
 import { UserscriptsManagerPanel } from "./utilities/userscripts-manager-panel";
 
 const MATCH_MODE_OPTIONS = [
@@ -642,6 +644,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           checked={screenshotSilentSave}
           onChange={setScreenshotSilentSave}
         />
+        <RowDivider />
+        <CaptureDelayControls />
         {shortcutInfo?.is_wayland && !shortcutInfo.global_shortcut_active ? (
           <>
             <RowDivider />
@@ -681,6 +685,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
           </>
         ) : null}
       </SettingCard>
+
+      <StorageUsagePanel />
 
       <UserscriptsManagerPanel />
 

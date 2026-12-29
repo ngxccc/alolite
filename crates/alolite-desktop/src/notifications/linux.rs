@@ -6,10 +6,13 @@ use alolite_common::logger;
 use tauri::{AppHandle, Manager};
 
 use super::{
-    open_notification_target, remove_active_target, ActiveTargets, LINUX_DBUS_CLOSE_TIMEOUT,
-    LINUX_DBUS_SHOW_TIMEOUT, MAX_TRACKED_TARGETS, SOUND_COOLDOWN_MS,
+    mark_notification_target_read, open_notification_target, remove_active_target,
+    resolve_notification_action, ActiveTargets, NotificationActionRoute, ACTION_MARK_READ,
+    ACTION_MARK_READ_LABEL, LINUX_DBUS_CLOSE_TIMEOUT, LINUX_DBUS_SHOW_TIMEOUT, MAX_TRACKED_TARGETS,
 };
 use crate::state::notifications::DesktopNotification;
+
+const SOUND_COOLDOWN_MS: u64 = 1_500;
 
 pub(super) async fn dispatch_linux_notification(
     app: AppHandle,
@@ -46,6 +49,8 @@ pub(super) async fn dispatch_linux_notification(
         .hint(notify_rust::Hint::DesktopEntry(desktop_entry));
     if is_incoming_call {
         notif.action("accept", "Nghe máy").action("deny", "Từ chối");
+    } else {
+        notif.action(ACTION_MARK_READ, ACTION_MARK_READ_LABEL);
     }
     if let Some(path) = avatar_path.as_deref().or(app_icon.as_deref()) {
         notif.hint(notify_rust::Hint::ImagePath(path_to_file_uri(path)));
@@ -159,8 +164,8 @@ fn spawn_linux_notification_action_listener(
             .remove(&id);
         let target = remove_active_target(&targets, id);
         if clicked {
-            match action_id.as_deref() {
-                Some("accept") => {
+            match resolve_notification_action(action_id.as_deref()) {
+                NotificationActionRoute::AcceptCall => {
                     open_notification_target(&app, target);
                     if let Some(state) = app.try_state::<crate::commands::AppCoreState>() {
                         #[allow(
@@ -170,7 +175,7 @@ fn spawn_linux_notification_action_listener(
                         let _ = state.engine.answer_call(true).await;
                     }
                 }
-                Some("deny") => {
+                NotificationActionRoute::DenyCall => {
                     if let Some(state) = app.try_state::<crate::commands::AppCoreState>() {
                         #[allow(
                             clippy::let_underscore_must_use,
@@ -179,7 +184,10 @@ fn spawn_linux_notification_action_listener(
                         let _ = state.engine.end_call().await;
                     }
                 }
-                _ => {
+                NotificationActionRoute::MarkRead => {
+                    mark_notification_target_read(&app, target).await;
+                }
+                NotificationActionRoute::OpenTarget => {
                     open_notification_target(&app, target);
                 }
             }

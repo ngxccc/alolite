@@ -43,12 +43,6 @@ pub(super) fn cleanup_legacy_artifacts_blocking(paths: &AppPaths, mode: LegacyCl
         }
         let _ = std::fs::remove_file(paths.threads_cache_file());
     }
-    if matches!(
-        mode,
-        LegacyCleanupMode::LegacyDbAndCache | LegacyCleanupMode::AllWithSession
-    ) {
-        super::store_handle::remove_db_and_sidecars(&paths.legacy_history_db());
-    }
 }
 
 pub(super) fn cleanup_all_app_data_blocking(paths: &AppPaths) {
