@@ -75,14 +75,14 @@ pub use screen::XdgPortalScreenCapture;
 pub use screen::{NullScreenCapture, ScreenCaptureBackend, ScreenCaptureInfo};
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 pub use video::V4l2FfmpegCamera;
+pub use video::{
+    downscale_i420, list_camera_devices, packetize_h264_frame, AdaptivePresetController,
+    AssembledVideoFrame, CameraBackend, CameraDeviceInfo, EncodedVideoFrame, I420Frame,
+    NullCameraBackend, NullVideoDecoder, NullVideoEncoder, RtpPacer, VideoAssembler,
+    VideoAssemblerStats, VideoDecoderBackend, VideoEncoderBackend, VideoFrame, VideoFrameHub,
+    VideoFrameSubscription, VideoPixelFormat, VideoRtpPacket, SOFTWARE_VIDEO_PRESETS,
+};
 #[cfg(alolite_call_native)]
 pub use video::{is_openh264_available, OpenH264Decoder, OpenH264Encoder};
 #[cfg(target_os = "linux")]
 pub use video::{is_vaapi_h264_available, VaapiH264Decoder, VaapiH264Encoder};
-pub use video::{
-    list_camera_devices, packetize_h264_frame, AssembledVideoFrame, CameraBackend,
-    CameraDeviceInfo, EncodedVideoFrame, I420Frame, NullCameraBackend, NullVideoDecoder,
-    NullVideoEncoder, RtpPacer, VideoAssembler, VideoAssemblerStats, VideoDecoderBackend,
-    VideoEncoderBackend, VideoFrame, VideoFrameHub, VideoFrameSubscription, VideoPixelFormat,
-    VideoRtpPacket,
-};

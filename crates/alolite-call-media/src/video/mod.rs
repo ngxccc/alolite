@@ -1,6 +1,7 @@
 //! Clean-room ZRTC H.264/RTP video pipeline, OpenH264 codec FFI, and camera capture.
 use anyhow::{bail, Result};
 
+pub mod adaptive_preset;
 pub mod assembler;
 pub mod constants;
 pub mod h264;
@@ -18,6 +19,7 @@ pub mod vaapi_h264;
 #[cfg(target_os = "linux")]
 pub mod vaapi_probe;
 
+pub use adaptive_preset::{downscale_i420, AdaptivePresetController, SOFTWARE_VIDEO_PRESETS};
 pub use assembler::VideoAssembler;
 #[cfg(test)]
 use assembler::MAX_PARTS_PER_FRAME;

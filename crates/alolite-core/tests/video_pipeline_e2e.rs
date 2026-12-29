@@ -603,3 +603,41 @@ fn e2e_linux_vaapi_probe_and_software_fallback() {
         }
     }
 }
+
+/// Tier 1 E2E regression test: verifies adaptive software video preset transitions
+/// (`720p/30 -> 480p/15 -> 360p/15`) and I420 frame downscaling across tiers.
+#[test]
+fn e2e_adaptive_software_video_preset_downscale_and_recovery() {
+    use alolite_call_media::video::{
+        downscale_i420, AdaptivePresetController, I420Frame, SOFTWARE_VIDEO_PRESETS,
+    };
+
+    let mut ctrl = AdaptivePresetController::new();
+    assert_eq!(ctrl.current_tier(), SOFTWARE_VIDEO_PRESETS[0]);
+
+    let src = I420Frame::black(1280, 720, 100);
+    for _ in 0..15 {
+        let _ = ctrl.observe_encode_duration_ms(40);
+    }
+    let tier_480 = ctrl.current_tier();
+    assert_eq!(tier_480, SOFTWARE_VIDEO_PRESETS[1]);
+    let frame_480 =
+        downscale_i420(&src, tier_480.width, tier_480.height).expect("downscale 720p -> 480p");
+    assert_eq!(frame_480.width, 854);
+    assert_eq!(frame_480.height, 480);
+
+    for _ in 0..15 {
+        let _ = ctrl.observe_encode_duration_ms(60);
+    }
+    let tier_360 = ctrl.current_tier();
+    assert_eq!(tier_360, SOFTWARE_VIDEO_PRESETS[2]);
+    let frame_360 =
+        downscale_i420(&src, tier_360.width, tier_360.height).expect("downscale 720p -> 360p");
+    assert_eq!(frame_360.width, 640);
+    assert_eq!(frame_360.height, 360);
+
+    for _ in 0..90 {
+        let _ = ctrl.observe_encode_duration_ms(5);
+    }
+    assert_eq!(ctrl.current_tier(), SOFTWARE_VIDEO_PRESETS[1]);
+}
