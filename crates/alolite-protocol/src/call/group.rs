@@ -20,6 +20,19 @@ pub enum GroupCallState {
     Ending,
 }
 
+impl GroupCallState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::OutgoingRinging => "outgoing_ringing",
+            Self::IncomingRinging => "incoming_ringing",
+            Self::Joined => "joined",
+            Self::Ending => "ending",
+        }
+    }
+}
+
 /// Basic payload builder for `/api/voicecall/group/ringring` (`12439`).
 pub fn build_group_ring_ring_params(group_id: &str, call_id: u32, status: i32) -> Value {
     wire::obj(&[
@@ -245,6 +258,26 @@ pub enum GroupCallEvent {
         share_screen_id: Option<String>,
         enabled: bool,
     },
+    ParticipantJoined {
+        group_id: String,
+        call_id: u32,
+        user_id: String,
+        display_name: Option<String>,
+        muted: bool,
+        video_enabled: bool,
+    },
+    ParticipantLeft {
+        group_id: String,
+        call_id: u32,
+        user_id: String,
+    },
+    ParticipantStateChanged {
+        group_id: String,
+        call_id: u32,
+        user_id: String,
+        muted: bool,
+        video_enabled: bool,
+    },
     Leave {
         call_id: Option<u32>,
     },
@@ -304,6 +337,94 @@ impl GroupCallEvent {
                     sharer_id,
                     share_screen_id,
                     enabled,
+                })
+            }
+            "join" | "adduser" => {
+                let user_id = data
+                    .get("userId")
+                    .or_else(|| data.get("uid"))
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })?;
+                let display_name = data
+                    .get("displayName")
+                    .or_else(|| data.get("name"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string);
+                let muted = data
+                    .get("muted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| {
+                        data.get("audiostate")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|v| v == 0)
+                    });
+                let video_enabled = data
+                    .get("videoEnabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| {
+                        data.get("videostate")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|v| v != 0)
+                    });
+                Some(Self::ParticipantJoined {
+                    group_id: group_id?,
+                    call_id: call_id?,
+                    user_id,
+                    display_name,
+                    muted,
+                    video_enabled,
+                })
+            }
+            "leave" | "removeuser" => {
+                let user_id = data
+                    .get("userId")
+                    .or_else(|| data.get("uid"))
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })?;
+                Some(Self::ParticipantLeft {
+                    group_id: group_id?,
+                    call_id: call_id?,
+                    user_id,
+                })
+            }
+            "state" | "notify" => {
+                let user_id = data
+                    .get("userId")
+                    .or_else(|| data.get("uid"))
+                    .and_then(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .or_else(|| v.as_u64().map(|n| n.to_string()))
+                    })?;
+                let muted = data
+                    .get("muted")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| {
+                        data.get("audiostate")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|v| v == 0)
+                    });
+                let video_enabled = data
+                    .get("videoEnabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| {
+                        data.get("videostate")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|v| v != 0)
+                    });
+                Some(Self::ParticipantStateChanged {
+                    group_id: group_id?,
+                    call_id: call_id?,
+                    user_id,
+                    muted,
+                    video_enabled,
                 })
             }
             "endcall" | "cancel" | "finish" => Some(Self::Leave { call_id }),

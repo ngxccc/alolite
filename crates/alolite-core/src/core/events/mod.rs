@@ -25,7 +25,10 @@ use alolite_services::updater::UpdateCheckResult;
 mod schema;
 mod support;
 
-pub use support::{AuthFailureReason, CallPhase, CoreEventSink, CoreImageData, NoopEventSink};
+pub use support::{
+    AuthFailureReason, CallPhase, CoreEventSink, CoreImageData, GroupCallParticipantDto,
+    NoopEventSink,
+};
 
 define_core_events! {
     adapt NotificationAuthorization {
@@ -484,6 +487,13 @@ define_core_events! {
         active_sharer_id: Option<String>,
         active_share_screen_id: Option<String>,
         conflict_sharer_id: Option<String>,
+    },
+    struct GroupCallStateChanged {
+        phase: String,
+        group_id: Option<String>,
+        call_id: Option<u32>,
+        is_video: bool,
+        participants: Vec<GroupCallParticipantDto>,
     },
     struct PollCreated {
         poll: PollDetail,

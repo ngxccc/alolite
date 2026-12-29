@@ -711,6 +711,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
     case "GroupScreenShareChanged":
       useCallStore.getState().applyGroupScreenShare(event.payload);
       return;
+    case "GroupCallStateChanged":
+      useCallStore.getState().applyGroupCallState(event.payload);
+      return;
 
     case "PollCreated": {
       const { poll } = event.payload;

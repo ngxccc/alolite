@@ -206,4 +206,136 @@ describe("Desktop UI E2E — Group Call Grid & Lifecycle Reset", () => {
       await page.close();
     }
   }, 30_000);
+
+  test("drives GroupCallGrid participants directly from GroupCallStateChanged core events", async () => {
+    const alice = createFixtureThread("u_alice", "Alice Nguyen", 1_710_000_010_000, [
+      createFixtureMessage({
+        id: "m_group_sfu_seed",
+        sender: "Alice Nguyen",
+        text: "Bắt đầu gọi nhóm SFU",
+        ts: 1_710_000_010_000,
+      }),
+    ]);
+
+    const page = await browser!.newPage();
+    try {
+      await installTauriMock(page, {
+        bootstrap: createLoggedInBootstrapSnapshot([alice]),
+      });
+      await page.goto(server!.baseUrl, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => document.body.textContent.includes("Alice Nguyen"));
+
+      await emitCoreEvent(page, {
+        type: "CallStateChanged",
+        payload: {
+          phase: "active",
+          call_id: 9090,
+          peer_id: "g-sfu-1",
+          peer_name: "Team SFU",
+          peer_avatar: null,
+          is_incoming: false,
+          is_muted: false,
+          is_held: false,
+          is_video: false,
+          is_camera_enabled: false,
+          is_screen_sharing: false,
+          peer_muted: false,
+          started_at_ms: Date.now() - 2000,
+          end_reason: null,
+        },
+      });
+
+      await emitCoreEvent(page, {
+        type: "GroupCallStateChanged",
+        payload: {
+          phase: "joined",
+          group_id: "g-sfu-1",
+          call_id: 9090,
+          is_video: false,
+          participants: [
+            {
+              id: "u1",
+              name: "Trọng Hiếu",
+              avatar_url: null,
+              muted: false,
+              video_enabled: false,
+              is_sharing_screen: false,
+            },
+            {
+              id: "u2",
+              name: "Khánh Linh",
+              avatar_url: null,
+              muted: true,
+              video_enabled: false,
+              is_sharing_screen: false,
+            },
+          ],
+        },
+      });
+
+      await page.waitForFunction(
+        () => {
+          const text = document.body.textContent;
+          return (
+            text.includes("Trọng Hiếu") &&
+            text.includes("Khánh Linh") &&
+            text.includes("Đang tắt mic")
+          );
+        },
+        undefined,
+        { timeout: 5_000 },
+      );
+
+      // Participant leaves and remaining peer stays rendered.
+      await emitCoreEvent(page, {
+        type: "GroupCallStateChanged",
+        payload: {
+          phase: "joined",
+          group_id: "g-sfu-1",
+          call_id: 9090,
+          is_video: false,
+          participants: [
+            {
+              id: "u1",
+              name: "Trọng Hiếu",
+              avatar_url: null,
+              muted: false,
+              video_enabled: false,
+              is_sharing_screen: false,
+            },
+          ],
+        },
+      });
+
+      await page.waitForFunction(
+        () =>
+          document.body.textContent.includes("Trọng Hiếu") &&
+          !document.body.textContent.includes("Khánh Linh"),
+        undefined,
+        { timeout: 5_000 },
+      );
+
+      // Group call returns to idle -> grid clears cleanly.
+      await emitCoreEvent(page, {
+        type: "GroupCallStateChanged",
+        payload: {
+          phase: "idle",
+          group_id: null,
+          call_id: null,
+          is_video: false,
+          participants: [],
+        },
+      });
+
+      await page.waitForFunction(
+        () => !document.body.textContent.includes("Trọng Hiếu"),
+        undefined,
+        {
+          timeout: 5_000,
+        },
+      );
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
 });

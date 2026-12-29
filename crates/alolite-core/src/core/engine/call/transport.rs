@@ -110,6 +110,24 @@ pub trait CallSignalingTransport: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+
+    fn group_request<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _call_id: u32,
+        _member_ids: &'a [String],
+        _is_video: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn group_end_call<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _call_id: u32,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub struct SessionCallSignalingTransport {
@@ -336,6 +354,37 @@ impl CallSignalingTransport for SessionCallSignalingTransport {
                 return Ok(());
             }
             alolite_protocol::call::group::request_sharescreen(&s, uid_to, call_id, status).await?;
+            Ok(())
+        })
+    }
+
+    fn group_request<'a>(
+        &'a self,
+        group_id: &'a str,
+        call_id: u32,
+        member_ids: &'a [String],
+        is_video: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot();
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            alolite_protocol::call::group::group_request(
+                &s, group_id, call_id, member_ids, is_video,
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn group_end_call<'a>(&'a self, group_id: &'a str, call_id: u32) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.snapshot();
+            if !s.has_live_credentials() {
+                return Ok(());
+            }
+            alolite_protocol::call::group::group_end_call(&s, group_id, call_id).await?;
             Ok(())
         })
     }

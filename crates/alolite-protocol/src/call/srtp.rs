@@ -212,6 +212,15 @@ impl SrtpContext {
     }
 
     /// Decrypts (or symmetrically encrypts) the group-call SFU `srtpNoSeq` profile.
+    /// Encrypts an outbound group-call SFU RTP packet in Zalo's `srtpNoSeq` mode.
+    ///
+    /// AES-CM is symmetric, so encryption uses the same zero-index (`roc = 0, seq = 0`)
+    /// keystream with plaintext RTP header and no authentication tag.
+    pub fn protect_rtp_no_seq(&self, rtp: &[u8]) -> Result<Vec<u8>> {
+        self.unprotect_rtp_no_seq(rtp)
+    }
+
+    /// Decrypts a group-call SFU RTP packet in Zalo's `srtpNoSeq` mode.
     ///
     /// The RTP header (`seq`, `ssrc`) remains plaintext, the SRTP packet index is always `0`
     /// (`roc = 0, seq = 0`), and no authentication tag is appended.

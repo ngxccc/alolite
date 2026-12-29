@@ -1,5 +1,15 @@
-import type { CallStateSnapshot, GroupCallParticipant, GroupScreenShareSnapshot } from "./types";
-export type { CallStateSnapshot, GroupCallParticipant, GroupScreenShareSnapshot } from "./types";
+import type {
+  CallStateSnapshot,
+  GroupCallParticipant,
+  GroupCallStateSnapshot,
+  GroupScreenShareSnapshot,
+} from "./types";
+export type {
+  CallStateSnapshot,
+  GroupCallParticipant,
+  GroupCallStateSnapshot,
+  GroupScreenShareSnapshot,
+} from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
@@ -45,6 +55,7 @@ interface CallStoreState {
   groupParticipants: GroupCallParticipant[];
   groupScreenShare: GroupScreenShareSnapshot | null;
   setGroupParticipants: (participants: GroupCallParticipant[]) => void;
+  applyGroupCallState: (snapshot: GroupCallStateSnapshot) => void;
   applyGroupScreenShare: (snapshot: GroupScreenShareSnapshot) => void;
   applyCallState: (snap: CallStateSnapshot) => void;
   setVideoStreamActive: (isLocal: boolean, active: boolean) => void;
@@ -130,6 +141,23 @@ export const useCallStore = create<CallStoreState>()(
         state.groupParticipants = activeSharer
           ? participants.map((p) => ({ ...p, isSharingScreen: p.id === activeSharer }))
           : participants;
+      }),
+
+    applyGroupCallState: (snapshot) =>
+      set((state) => {
+        if (snapshot.phase === "idle") {
+          state.groupParticipants = [];
+          state.groupScreenShare = null;
+          return;
+        }
+        const activeSharer = state.groupScreenShare?.active_sharer_id ?? null;
+        state.groupParticipants = snapshot.participants.map((p) => ({
+          id: p.id,
+          name: p.name,
+          avatarUrl: p.avatar_url ?? null,
+          muted: p.muted,
+          isSharingScreen: activeSharer !== null ? p.id === activeSharer : p.is_sharing_screen,
+        }));
       }),
 
     applyGroupScreenShare: (snapshot) =>

@@ -2,11 +2,14 @@
 
 use std::io::ErrorKind;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 
 use alolite_call_media::audio_mixer::PeerAudioMixer;
 use alolite_protocol::call::srtp::{extract_rtp_payload, SrtpContext};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 
 /// Minimum length of a standard RTP header (without CSRC list or extensions).
 const RTP_HEADER_LEN: usize = 12;
@@ -25,6 +28,16 @@ fn is_rtp_packet(packet: &[u8]) -> bool {
     // RFC 5761: RTCP packets have PT in 200..=204 (or 72..=76 with M-bit masked).
     let pt = packet[1] & 0x7f;
     !(72..=76).contains(&pt)
+}
+
+/// Protects an outbound SFU RTP packet in `srtpNoSeq` mode.
+///
+/// Returns `None` if `packet` is not a valid RTPv2 packet or encryption fails.
+pub fn protect_sfu_rtp_packet(srtp: &SrtpContext, packet: &[u8]) -> Option<Vec<u8>> {
+    if !is_rtp_packet(packet) {
+        return None;
+    }
+    srtp.protect_rtp_no_seq(packet).ok()
 }
 
 /// Unprotects an incoming SFU `srtpNoSeq` RTP packet and returns `(ssrc, payload)`.
@@ -49,6 +62,16 @@ pub fn push_sfu_pcm_frame(mixer: &mut PeerAudioMixer, ssrc: u32, pcm: Vec<i16>) 
 /// `(ssrc, payload)` frames onto `tx` until `shutdown` fires.
 pub async fn run_sfu_recv_loop(
     socket: UdpSocket,
+    sfu_addr: SocketAddr,
+    srtp: SrtpContext,
+    tx: mpsc::Sender<(u32, Vec<u8>)>,
+    shutdown: watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    run_sfu_recv_loop_shared(Arc::new(socket), sfu_addr, srtp, tx, shutdown).await
+}
+
+async fn run_sfu_recv_loop_shared(
+    socket: Arc<UdpSocket>,
     sfu_addr: SocketAddr,
     srtp: SrtpContext,
     tx: mpsc::Sender<(u32, Vec<u8>)>,
@@ -88,6 +111,134 @@ pub async fn run_sfu_recv_loop(
         }
     }
     Ok(())
+}
+
+/// Decodes little-endian `S16LE` PCM payloads into `Vec<i16>`.
+pub fn decode_pcm16_le_payload(_ssrc: u32, payload: &[u8]) -> Option<Vec<i16>> {
+    if payload.is_empty() || !payload.len().is_multiple_of(2) {
+        return None;
+    }
+    let samples = payload
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| i16::from_le_bytes(pair))
+        .collect();
+    Some(samples)
+}
+
+/// Live SFU UDP media runtime for an active group call.
+///
+/// Owns the shared SFU UDP socket, `run_sfu_recv_loop` task, per-SSRC decode +
+/// [`PeerAudioMixer`] task, and outbound `srtpNoSeq` RTP sender.
+pub struct GroupSfuMediaRuntime {
+    socket: Arc<UdpSocket>,
+    sfu_addr: SocketAddr,
+    srtp: SrtpContext,
+    mixer: Arc<StdMutex<PeerAudioMixer>>,
+    frames_received: Arc<AtomicU64>,
+    frames_mixed: Arc<AtomicU64>,
+    shutdown_tx: watch::Sender<bool>,
+    recv_task: JoinHandle<()>,
+    mix_task: JoinHandle<()>,
+}
+
+impl GroupSfuMediaRuntime {
+    /// Starts the SFU receive + per-SSRC decode + [`PeerAudioMixer`] pipeline using
+    /// a custom payload decoder.
+    pub fn start_with_decoder<F>(
+        socket: UdpSocket,
+        sfu_addr: SocketAddr,
+        srtp: SrtpContext,
+        mut decoder: F,
+    ) -> Self
+    where
+        F: FnMut(u32, &[u8]) -> Option<Vec<i16>> + Send + 'static,
+    {
+        let socket = Arc::new(socket);
+        let mixer = Arc::new(StdMutex::new(PeerAudioMixer::new()));
+        let frames_received = Arc::new(AtomicU64::new(0));
+        let frames_mixed = Arc::new(AtomicU64::new(0));
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (tx, mut rx) = mpsc::channel::<(u32, Vec<u8>)>(128);
+
+        let recv_socket = Arc::clone(&socket);
+        let recv_srtp = srtp.clone();
+        let recv_task = tokio::spawn(async move {
+            let _res =
+                run_sfu_recv_loop_shared(recv_socket, sfu_addr, recv_srtp, tx, shutdown_rx).await;
+        });
+
+        let mix_target = Arc::clone(&mixer);
+        let rx_counter = Arc::clone(&frames_received);
+        let mix_counter = Arc::clone(&frames_mixed);
+        let mix_task = tokio::spawn(async move {
+            while let Some((ssrc, payload)) = rx.recv().await {
+                rx_counter.fetch_add(1, Ordering::Relaxed);
+                if let Some(pcm) = decoder(ssrc, &payload) {
+                    let mut guard = mix_target
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    push_sfu_pcm_frame(&mut guard, ssrc, pcm);
+                    mix_counter.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+
+        Self {
+            socket,
+            sfu_addr,
+            srtp,
+            mixer,
+            frames_received,
+            frames_mixed,
+            shutdown_tx,
+            recv_task,
+            mix_task,
+        }
+    }
+
+    /// Starts the SFU media runtime with the default `S16LE` PCM payload decoder.
+    pub fn start(socket: UdpSocket, sfu_addr: SocketAddr, srtp: SrtpContext) -> Self {
+        Self::start_with_decoder(socket, sfu_addr, srtp, decode_pcm16_le_payload)
+    }
+
+    /// Encrypts `plain_rtp` in `srtpNoSeq` mode and sends it to the SFU socket.
+    pub async fn send_rtp_packet(&self, plain_rtp: &[u8]) -> std::io::Result<usize> {
+        let protected = protect_sfu_rtp_packet(&self.srtp, plain_rtp).ok_or_else(|| {
+            std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "invalid RTP packet for SFU srtpNoSeq send",
+            )
+        })?;
+        self.socket.send_to(&protected, self.sfu_addr).await
+    }
+
+    /// Drains the next mixed multi-peer PCM frame into `out`.
+    pub fn drain_mixed_pcm(&self, out: &mut [i16]) {
+        let mut guard = self
+            .mixer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.drain_mixed(out);
+    }
+
+    #[must_use]
+    pub fn frames_received(&self) -> u64 {
+        self.frames_received.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn frames_mixed(&self) -> u64 {
+        self.frames_mixed.load(Ordering::Relaxed)
+    }
+
+    /// Signals shutdown and aborts background SFU tasks.
+    pub fn stop(self) {
+        let _ignored = self.shutdown_tx.send(true);
+        self.recv_task.abort();
+        self.mix_task.abort();
+    }
 }
 
 #[cfg(test)]

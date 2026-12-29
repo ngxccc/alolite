@@ -19,6 +19,7 @@ use alolite_protocol::call::{CallDirection, CallEndReason, CallSession, CallStat
 use alolite_protocol::session::Session;
 
 pub mod group_screen_share;
+pub mod group_session;
 mod group_sfu;
 mod media;
 mod signaling;
@@ -85,6 +86,7 @@ pub(super) struct CallManagerState {
     pub(super) audio_device_opened_count: usize,
     pub(super) ended_call_ids: std::collections::VecDeque<(u32, Instant)>,
     pub(super) group_screen_share: group_screen_share::GroupScreenShareState,
+    pub(super) group_call: group_session::GroupCallRuntimeState,
 }
 
 impl CallManagerState {

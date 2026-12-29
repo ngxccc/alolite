@@ -475,6 +475,10 @@ export interface BusinessState {
 }
 
 export type CallStateSnapshot = Extract<CoreEventDto, { type: "CallStateChanged" }>["payload"];
+export type GroupCallStateSnapshot = Extract<
+  CoreEventDto,
+  { type: "GroupCallStateChanged" }
+>["payload"];
 export type GroupScreenShareSnapshot = Extract<
   CoreEventDto,
   { type: "GroupScreenShareChanged" }
