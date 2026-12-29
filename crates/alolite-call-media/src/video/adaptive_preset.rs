@@ -1,6 +1,7 @@
-//! Adaptive software video preset controller (`720p/30 -> 480p/15 -> 360p/15`)
-//! and integer I420 downscaler for CPU-constrained machines (Refs #460).
+//! Adaptive software video preset controller (`720p/24 -> 480p/15 -> 360p/15`)
+//! and aspect-preserving integer I420 downscaler for CPU-constrained machines (Refs #460).
 
+use super::constants::DEFAULT_VIDEO_FPS;
 use super::types::{I420Frame, VideoQualityTier};
 
 /// Software fallback video quality ladder ordered from highest to lowest CPU cost.
@@ -8,7 +9,7 @@ pub const SOFTWARE_VIDEO_PRESETS: [VideoQualityTier; 3] = [
     VideoQualityTier {
         width: 1280,
         height: 720,
-        fps: 30,
+        fps: DEFAULT_VIDEO_FPS,
         target_bitrate_bps: 1_200_000,
     },
     VideoQualityTier {
@@ -66,10 +67,19 @@ impl AdaptivePresetController {
         SOFTWARE_VIDEO_PRESETS[self.tier_index]
     }
 
-    /// Returns `true` when an incoming ~30 fps frame should be skipped to match a 15 fps tier.
+    /// Returns `true` when incoming `frame_index` at `source_fps` should be skipped
+    /// to pace output to the current tier's target `fps`.
     #[must_use]
-    pub const fn should_skip_frame(&self, frame_index: u64) -> bool {
-        self.current_tier().fps <= 15 && !frame_index.is_multiple_of(2)
+    pub const fn should_skip_frame(&self, frame_index: u64, source_fps: u32) -> bool {
+        let target_fps = self.current_tier().fps;
+        if source_fps == 0 || target_fps >= source_fps {
+            return false;
+        }
+        let src = source_fps as u64;
+        let dst = target_fps as u64;
+        let prev_bucket = frame_index.saturating_mul(dst) / src;
+        let next_bucket = frame_index.saturating_add(1).saturating_mul(dst) / src;
+        prev_bucket == next_bucket
     }
 
     /// Records a single software encode duration in milliseconds and returns `Some(new_tier)`
@@ -124,6 +134,30 @@ fn scale_plane_nearest(
             dst[dst_row + dx] = src[src_row + sx];
         }
     }
+}
+
+/// Fits `(src_w, src_h)` within `(max_w, max_h)` while preserving aspect ratio
+/// and rounding down to even dimensions (`>= 2`). Never upscales.
+#[must_use]
+pub fn fit_within_tier_even(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if src_w == 0 || src_h == 0 || max_w < 2 || max_h < 2 {
+        return (src_w, src_h);
+    }
+    if src_w <= max_w && src_h <= max_h {
+        return (src_w, src_h);
+    }
+    let sw = u64::from(src_w);
+    let sh = u64::from(src_h);
+    let mw = u64::from(max_w);
+    let mh = u64::from(max_h);
+    let (scaled_w, scaled_h) = if sw.saturating_mul(mh) >= sh.saturating_mul(mw) {
+        (mw, sh.saturating_mul(mw) / sw)
+    } else {
+        (sw.saturating_mul(mh) / sh, mh)
+    };
+    let even_w = (u32::try_from(scaled_w).unwrap_or(max_w) & !1).max(2);
+    let even_h = (u32::try_from(scaled_h).unwrap_or(max_h) & !1).max(2);
+    (even_w, even_h)
 }
 
 /// Downscales an [`I420Frame`] to even target dimensions using fast integer nearest-neighbor
@@ -202,16 +236,18 @@ mod tests {
     fn downscales_through_720p_480p_360p_and_recovers_on_low_load() {
         let mut ctrl = AdaptivePresetController::new();
         assert_eq!(ctrl.current_tier(), SOFTWARE_VIDEO_PRESETS[0]);
-        assert!(!ctrl.should_skip_frame(1));
+        assert!(!ctrl.should_skip_frame(1, DEFAULT_VIDEO_FPS));
 
-        // 15 consecutive overloaded frames step down 720p/30 -> 480p/15.
+        // 15 consecutive overloaded frames step down 720p/24 -> 480p/15.
         let mut transitioned = None;
         for _ in 0..DOWNSCALE_STREAK {
             transitioned = ctrl.observe_encode_duration_ms(40);
         }
         assert_eq!(transitioned, Some(SOFTWARE_VIDEO_PRESETS[1]));
-        assert!(ctrl.should_skip_frame(1));
-        assert!(!ctrl.should_skip_frame(2));
+        let kept_of_24 = (0..u64::from(DEFAULT_VIDEO_FPS))
+            .filter(|&idx| !ctrl.should_skip_frame(idx, DEFAULT_VIDEO_FPS))
+            .count();
+        assert_eq!(kept_of_24, 15);
 
         // 15 consecutive overloaded frames at 15 fps budget (~66 ms) step down 480p/15 -> 360p/15.
         let mut transitioned = None;
@@ -241,5 +277,17 @@ mod tests {
             assert_eq!(frame.data[0], 16);
         }
         assert!(downscale_i420(&src, 641, 360).is_none());
+    }
+
+    #[test]
+    fn fit_within_tier_even_preserves_aspect_ratio_without_upscaling() {
+        // 16:9 height-constrained to 480p -> 853.33 rounded down to even 852x480
+        assert_eq!(fit_within_tier_even(1920, 1080, 854, 480), (852, 480));
+        // 16:10 height-constrained to 480p -> 768x480 (no distortion)
+        assert_eq!(fit_within_tier_even(1280, 800, 854, 480), (768, 480));
+        // Portrait 9:16 height-constrained to 480p -> 270x480 (even)
+        assert_eq!(fit_within_tier_even(1080, 1920, 854, 480), (270, 480));
+        // Smaller inputs are never upscaled
+        assert_eq!(fit_within_tier_even(640, 480, 854, 480), (640, 480));
     }
 }

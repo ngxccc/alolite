@@ -605,36 +605,42 @@ fn e2e_linux_vaapi_probe_and_software_fallback() {
 }
 
 /// Tier 1 E2E regression test: verifies adaptive software video preset transitions
-/// (`720p/30 -> 480p/15 -> 360p/15`) and I420 frame downscaling across tiers.
+/// (`720p/24 -> 480p/15 -> 360p/15`), aspect-preserving I420 downscaling, and frame pacing.
 #[test]
 fn e2e_adaptive_software_video_preset_downscale_and_recovery() {
     use alolite_call_media::video::{
-        downscale_i420, AdaptivePresetController, I420Frame, SOFTWARE_VIDEO_PRESETS,
+        downscale_i420, fit_within_tier_even, AdaptivePresetController, I420Frame,
+        DEFAULT_VIDEO_FPS, SOFTWARE_VIDEO_PRESETS,
     };
 
     let mut ctrl = AdaptivePresetController::new();
     assert_eq!(ctrl.current_tier(), SOFTWARE_VIDEO_PRESETS[0]);
+    assert_eq!(ctrl.tier_index(), 0);
 
-    let src = I420Frame::black(1280, 720, 100);
+    let src = I420Frame::black(1280, 800, 100);
     for _ in 0..15 {
         let _ = ctrl.observe_encode_duration_ms(40);
     }
     let tier_480 = ctrl.current_tier();
     assert_eq!(tier_480, SOFTWARE_VIDEO_PRESETS[1]);
-    let frame_480 =
-        downscale_i420(&src, tier_480.width, tier_480.height).expect("downscale 720p -> 480p");
-    assert_eq!(frame_480.width, 854);
-    assert_eq!(frame_480.height, 480);
+    let (w480, h480) = fit_within_tier_even(src.width, src.height, tier_480.width, tier_480.height);
+    assert_eq!((w480, h480), (768, 480));
+    let frame_480 = downscale_i420(&src, w480, h480).expect("downscale 16:10 -> 480p");
+    assert_eq!((frame_480.width, frame_480.height), (768, 480));
+
+    let kept_of_24 = (0..u64::from(DEFAULT_VIDEO_FPS))
+        .filter(|&idx| !ctrl.should_skip_frame(idx, DEFAULT_VIDEO_FPS))
+        .count();
+    assert_eq!(kept_of_24, 15);
 
     for _ in 0..15 {
         let _ = ctrl.observe_encode_duration_ms(60);
     }
     let tier_360 = ctrl.current_tier();
     assert_eq!(tier_360, SOFTWARE_VIDEO_PRESETS[2]);
-    let frame_360 =
-        downscale_i420(&src, tier_360.width, tier_360.height).expect("downscale 720p -> 360p");
-    assert_eq!(frame_360.width, 640);
-    assert_eq!(frame_360.height, 360);
+    let (w360, h360) = fit_within_tier_even(src.width, src.height, tier_360.width, tier_360.height);
+    let frame_360 = downscale_i420(&src, w360, h360).expect("downscale 16:10 -> 360p");
+    assert_eq!((frame_360.width, frame_360.height), (576, 360));
 
     for _ in 0..90 {
         let _ = ctrl.observe_encode_duration_ms(5);

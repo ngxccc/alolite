@@ -19,7 +19,9 @@ pub mod vaapi_h264;
 #[cfg(target_os = "linux")]
 pub mod vaapi_probe;
 
-pub use adaptive_preset::{downscale_i420, AdaptivePresetController, SOFTWARE_VIDEO_PRESETS};
+pub use adaptive_preset::{
+    downscale_i420, fit_within_tier_even, AdaptivePresetController, SOFTWARE_VIDEO_PRESETS,
+};
 pub use assembler::VideoAssembler;
 #[cfg(test)]
 use assembler::MAX_PARTS_PER_FRAME;

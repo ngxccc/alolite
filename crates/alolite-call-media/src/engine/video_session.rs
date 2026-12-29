@@ -86,6 +86,22 @@ pub(super) struct VideoMediaSession {
     dec_job_tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
 }
 
+fn apply_adaptive_preset_frame(
+    frame: VideoFrame,
+    tier: crate::video::VideoQualityTier,
+) -> VideoFrame {
+    let (dst_w, dst_h) =
+        crate::video::fit_within_tier_even(frame.width, frame.height, tier.width, tier.height);
+    if dst_w == frame.width && dst_h == frame.height {
+        return frame;
+    }
+    frame
+        .to_i420()
+        .and_then(|i420| downscale_i420(&i420, dst_w, dst_h))
+        .map(VideoFrame::from_i420)
+        .unwrap_or(frame)
+}
+
 impl VideoMediaSession {
     pub(super) fn new(
         config: VideoSessionConfig,
@@ -135,25 +151,19 @@ impl VideoMediaSession {
                     let is_sw_encoder = encoder
                         .as_ref()
                         .is_some_and(|e| !matches!(e.backend_name(), "mf-h264-hw" | "vaapi-h264"));
-                    if is_sw_encoder && preset_ctrl.should_skip_frame(frame_idx) {
+                    if is_sw_encoder && preset_ctrl.should_skip_frame(frame_idx, DEFAULT_VIDEO_FPS)
+                    {
                         continue;
                     }
 
                     let active_tier = preset_ctrl.current_tier();
-                    let effective_frame = if is_sw_encoder
-                        && (frame.width > active_tier.width || frame.height > active_tier.height)
-                    {
-                        frame
-                            .to_i420()
-                            .and_then(|i420| {
-                                downscale_i420(&i420, active_tier.width, active_tier.height)
-                            })
-                            .map(VideoFrame::from_i420)
-                            .unwrap_or(frame)
+                    let adaptive_active = is_sw_encoder && preset_ctrl.tier_index() > 0;
+                    let effective_frame = if adaptive_active {
+                        apply_adaptive_preset_frame(frame, active_tier)
                     } else {
                         frame
                     };
-                    let effective_bps = if is_sw_encoder {
+                    let effective_bps = if adaptive_active {
                         target_bps.min(active_tier.target_bitrate_bps)
                     } else {
                         target_bps
