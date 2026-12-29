@@ -86,13 +86,10 @@ describe("Desktop UI E2E — Recalled Messages Drawer (#368)", () => {
       expect(initialDialogText).not.toContain("Noi dung Bob da thu hoi");
 
       // Unsafe javascript: thumbnail must never be rendered as an <img>.
-      const hasUnsafeImg = await page.evaluate(() => {
-        const imgs = Array.from(document.querySelectorAll("[role='dialog'] img"));
-        return imgs.some((img) =>
-          (img.getAttribute("src") ?? "").toLowerCase().startsWith("javascript:"),
-        );
-      });
-      expect(hasUnsafeImg).toBe(false);
+      const renderedImgCount = await page.evaluate(
+        () => document.querySelectorAll("[role='dialog'] img").length,
+      );
+      expect(renderedImgCount).toBe(0);
 
       // Switch to "Tất cả" tab and verify both recalled entries appear.
       await page.evaluate(() => {
