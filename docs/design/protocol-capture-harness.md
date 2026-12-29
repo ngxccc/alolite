@@ -21,8 +21,10 @@ Follow `docs/standards/compliance-and-ip.md` for all protocol analysis work:
 
 ## Workflow A: Browser DevTools HAR
 
+Best for web-available domains (`chat`, `group`, `social`, `media`, `auth`, `sync`). Note that the web client (`chat.zalo.me`) does not expose voice, video, or group call features — use Workflow B below for `call` and `group-call` captures.
+
 1. Open the target web client in Chromium DevTools -> **Network** tab -> enable **Preserve log**.
-2. Perform the exact user action you want to inspect (for example, sending a message, creating a poll, or starting a group screen share).
+2. Perform the exact user action you want to inspect (for example, sending a message or creating a poll).
 3. Right-click inside the Network list -> **Save all as HAR with content** -> save to `temp/capture.har`.
 4. Decode and redact locally:
 
@@ -34,7 +36,9 @@ bun run harness:decode -- \
   --out temp/decoded.json
 ```
 
-## Workflow B: Live Capture With mitmproxy
+## Workflow B: Desktop Client Capture With mitmproxy
+
+Use this workflow for features only available on the desktop client (Zalo PC), including 1:1 calls, group calls, and group screen-share signaling (`call` / `group-call`), without modifying or unpacking the desktop application.
 
 1. Start `mitmdump` with the repo addon (default output is `temp/protocol-capture.jsonl`, default path filter is `/api/`):
 
@@ -43,15 +47,25 @@ CAPTURE_OUT=temp/protocol-capture.jsonl \
   mitmdump -q -s scripts/protocol-harness/mitm_capture.py
 ```
 
-2. Point the client at the local proxy, reproduce the flow, then stop `mitmdump`.
-3. Decode and redact the JSONL file:
+2. Trust the local `mitmproxy` root CA certificate in your OS trust store (for example, `sudo trust anchor ~/.mitmproxy/mitmproxy-ca-cert.pem` on Linux or installing `mitmproxy-ca-cert.cer` in the Windows User Root store).
+3. Launch the desktop client routed through the local proxy — either by enabling your OS system proxy (`127.0.0.1:8080`) or by passing Chromium's proxy flag when starting the app:
+
+```bash
+# Adjust the executable path to your local install
+<zalo-desktop-executable> --proxy-server=http://127.0.0.1:8080
+```
+
+4. Reproduce the target flow (for example, starting and stopping a group screen share), then stop `mitmdump`.
+5. Decode, redact, and extract schemas locally:
 
 ```bash
 bun run harness:decode -- \
   --input temp/protocol-capture.jsonl \
   --session path/to/session.json \
+  --domain group-call \
   --anonymize-ids \
-  --out temp/decoded.json
+  --schema \
+  --out temp/group-call-schema.json
 ```
 
 ## Filtering Options
