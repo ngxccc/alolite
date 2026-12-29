@@ -14,6 +14,8 @@ pub mod types;
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 mod v4l2_camera;
 #[cfg(target_os = "linux")]
+pub mod vaapi_h264;
+#[cfg(target_os = "linux")]
 pub mod vaapi_probe;
 
 pub use assembler::VideoAssembler;
@@ -32,6 +34,8 @@ pub use pacer::RtpPacer;
 pub use types::*;
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 pub use v4l2_camera::V4l2FfmpegCamera;
+#[cfg(target_os = "linux")]
+pub use vaapi_h264::{is_vaapi_h264_available, VaapiH264Decoder, VaapiH264Encoder};
 
 /// Computes `B_target = clamp(B_est * (1 - headroom), B_min, B_max)` in bps.
 #[must_use]

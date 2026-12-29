@@ -575,3 +575,31 @@ fn e2e_local_hardware_codec_nv12_720p_roundtrip() {
         );
     }
 }
+
+/// Tier 1 E2E regression test: verifies Linux VAAPI probe + encoder/decoder constructor
+/// fail-safe behavior and software fallback contract without requiring physical GPU hardware.
+#[test]
+fn e2e_linux_vaapi_probe_and_software_fallback() {
+    #[cfg(target_os = "linux")]
+    {
+        use alolite_call_media::video::vaapi_probe::{probe_linux_vaapi, VideoAccelBackend};
+        use alolite_call_media::video::{
+            is_vaapi_h264_available, VaapiH264Decoder, VaapiH264Encoder, VideoDecoderBackend,
+            VideoEncoderBackend,
+        };
+
+        let probe = probe_linux_vaapi();
+        if probe.backend == VideoAccelBackend::SoftwareFallback {
+            assert!(!is_vaapi_h264_available());
+            assert!(VaapiH264Encoder::new(640, 360, 800_000, 15).is_err());
+            assert!(VaapiH264Decoder::new().is_err());
+        } else if is_vaapi_h264_available() {
+            if let Ok(enc) = VaapiH264Encoder::new(640, 360, 800_000, 15) {
+                assert_eq!(enc.backend_name(), "vaapi-h264");
+            }
+            if let Ok(dec) = VaapiH264Decoder::new() {
+                assert_eq!(dec.backend_name(), "vaapi-h264");
+            }
+        }
+    }
+}

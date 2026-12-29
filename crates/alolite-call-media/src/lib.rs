@@ -77,6 +77,8 @@ pub use screen::{NullScreenCapture, ScreenCaptureBackend, ScreenCaptureInfo};
 pub use video::V4l2FfmpegCamera;
 #[cfg(alolite_call_native)]
 pub use video::{is_openh264_available, OpenH264Decoder, OpenH264Encoder};
+#[cfg(target_os = "linux")]
+pub use video::{is_vaapi_h264_available, VaapiH264Decoder, VaapiH264Encoder};
 pub use video::{
     list_camera_devices, packetize_h264_frame, AssembledVideoFrame, CameraBackend,
     CameraDeviceInfo, EncodedVideoFrame, I420Frame, NullCameraBackend, NullVideoDecoder,
