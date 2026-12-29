@@ -78,6 +78,7 @@ pub const EXTENDED_FALLBACK_MAP: &[(&str, &str)] = &[
     ("qr_code", "https://qr.id.zalo.me"),
     ("aext", "https://aextra-wpa.chat.zalo.me"),
     ("consent", "https://consent.zalo.me"),
+    ("zfamily", "https://zfml.chat.zalo.me"),
 ];
 pub fn service(key: &str) -> Option<&'static str> {
     SERVICE_MAP_V3

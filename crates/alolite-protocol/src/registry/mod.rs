@@ -18,6 +18,7 @@ pub enum ApiDomain {
     ChatE2ee,
     ChatE2eeGroup,
     CloudApi,
+    CloudFamilyApi,
     Consent,
     Conversation,
     EmojiStatus,
@@ -63,6 +64,7 @@ impl ApiDomain {
             Self::ChatE2ee => "chat_e2e",
             Self::ChatE2eeGroup => "group_e2e",
             Self::CloudApi => "zcloud",
+            Self::CloudFamilyApi => "zfamily",
             Self::Consent => "consent",
             Self::Conversation => "conversation",
             Self::EmojiStatus => "emoji_stt",
@@ -108,6 +110,7 @@ impl ApiDomain {
             "chat_e2e" => Self::ChatE2ee,
             "group_e2e" => Self::ChatE2eeGroup,
             "zcloud" => Self::CloudApi,
+            "zfamily" => Self::CloudFamilyApi,
             "consent" => Self::Consent,
             "conversation" | "convers_api" => Self::Conversation,
             "emoji_stt" | "emoji_status" => Self::EmojiStatus,
@@ -177,7 +180,7 @@ impl CommandSpec {
 }
 
 mod http_table;
-pub use http_table::COMMAND_REGISTRY;
+pub use http_table::{COMMAND_COLLISIONS, COMMAND_REGISTRY};
 
 pub fn lookup_command(id: u32) -> Option<CommandSpec> {
     COMMAND_REGISTRY
@@ -186,9 +189,22 @@ pub fn lookup_command(id: u32) -> Option<CommandSpec> {
         .map(|idx| COMMAND_REGISTRY[idx])
 }
 
+/// Returns the primary command plus any colliding cross-namespace entries sharing `id`.
+pub fn lookup_commands(id: u32) -> Vec<CommandSpec> {
+    let mut out: Vec<CommandSpec> = lookup_command(id).into_iter().collect();
+    out.extend(
+        COMMAND_COLLISIONS
+            .iter()
+            .copied()
+            .filter(|spec| spec.id == id),
+    );
+    out
+}
+
 pub fn lookup_command_by_path(path: &str) -> Option<CommandSpec> {
     COMMAND_REGISTRY
         .iter()
+        .chain(COMMAND_COLLISIONS.iter())
         .copied()
         .find(|spec| spec.path == path)
 }
@@ -395,6 +411,8 @@ pub mod cloud {
         CommandSpec::new(12508, ApiDomain::GroupCloud, "/api/cm/rgetv2");
     pub const PC_DL: CommandSpec = CommandSpec::new(12509, ApiDomain::GroupCloud, "/api/cm/pc/dl");
 }
+
+pub mod cloud_media;
 
 pub mod conv {
     use super::{ApiDomain, CommandSpec};
@@ -898,7 +916,7 @@ mod tests {
 
     #[test]
     fn command_registry_is_strictly_sorted_unique_and_lookup_consistent() {
-        assert_eq!(COMMAND_REGISTRY.len(), 450);
+        assert_eq!(COMMAND_REGISTRY.len(), 469);
         for pair in COMMAND_REGISTRY.windows(2) {
             assert!(
                 pair[0].id < pair[1].id,
@@ -922,6 +940,25 @@ mod tests {
                 "every ApiDomain must resolve a fallback host in endpoints.rs: {:?} ({key})",
                 spec.domain
             );
+        }
+        for &spec in COMMAND_COLLISIONS {
+            assert!(
+                spec.path.starts_with('/'),
+                "colliding command {} path must start with '/': {}",
+                spec.id,
+                spec.path
+            );
+            let primary = lookup_command(spec.id).unwrap_or_else(|| {
+                panic!(
+                    "COMMAND_COLLISIONS entry {} ({}) must collide with a primary entry",
+                    spec.id, spec.path
+                )
+            });
+            assert_ne!(primary.path, spec.path);
+            assert_eq!(lookup_command_by_path(spec.path), Some(spec));
+            let key = spec.domain.service_key();
+            assert_eq!(ApiDomain::from_service_key(key), Some(spec.domain));
+            assert!(spec.domain.fallback_host().is_some());
         }
     }
 
@@ -1007,9 +1044,37 @@ mod tests {
             personal_board::ONEONE_REMOVE,
             personal_board::ONEONE_LIST,
             personal_board::TODO_VERIFY,
+            cloud_media::VERIFY,
+            cloud_media::GET_VIEWER_KEY,
+            cloud_media::RESET_ZCLOUD,
+            cloud_media::SUBMIT_MEDIA_EXT_INFO,
+            cloud_media::SUBMIT_ERROR_INFO,
+            cloud_media::SUBMIT_ONBOARDING_INFO,
+            cloud_media::GET_MYCLOUD_USAGE,
+            cloud_media::GET_USAGE_V2,
+            cloud_media::SUBMIT_VERIFY_ACTION,
+            cloud_media::GET_UPLOAD_URL,
+            cloud_media::MIGRATE_RECENT,
+            cloud_media::CLOUD_INFO,
+            cloud_media::QOS_ALL_QUEUE,
+            cloud_media::CLOUD_SETTINGS,
+            cloud_media::FAMILY_PROFILE,
+            cloud_media::FAMILY_USAGE,
+            cloud_media::FAMILY_VIEWER_KEY,
+            cloud_media::CANCEL_SUBSCRIPTION,
+            cloud_media::VERIFY_V2,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }
+        assert_eq!(lookup_command(12743), Some(auth::LOG_OUT_V2));
+        assert_eq!(
+            lookup_command_by_path(cloud_media::DOWNLOAD_URL.path),
+            Some(cloud_media::DOWNLOAD_URL)
+        );
+        assert_eq!(
+            lookup_commands(12743),
+            vec![auth::LOG_OUT_V2, cloud_media::DOWNLOAD_URL]
+        );
         assert_eq!(
             lookup_command_by_path("/api/preloadconvers/get-last-msgs"),
             Some(conv::PRELOAD_GET_LAST_MSGS)

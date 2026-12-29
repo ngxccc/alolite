@@ -581,7 +581,78 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
         ApiDomain::File,
         "/api/message/cancel_pull_mobile_msg",
     ),
+    CommandSpec::new(12740, ApiDomain::CloudApi, "/cloudmedia/queue/pc/verify"),
+    CommandSpec::new(12741, ApiDomain::Auth, "/api/getCloudViewerKey"),
     CommandSpec::new(12743, ApiDomain::Auth, "/api/v2/login/logOut"),
+    CommandSpec::new(12744, ApiDomain::CloudApi, "/cloudmedia/queue/pc/reset"),
+    CommandSpec::new(
+        12745,
+        ApiDomain::CloudApi,
+        "/cloudmedia/queue/pc/submitMediaExtInfo",
+    ),
+    CommandSpec::new(
+        12746,
+        ApiDomain::CloudApi,
+        "/zalocloudqos/realtimeqospcweb/v1/errorinfo",
+    ),
+    CommandSpec::new(
+        12747,
+        ApiDomain::CloudApi,
+        "/cloudmedia/onboarding/pc/ack/v1",
+    ),
+    CommandSpec::new(
+        12748,
+        ApiDomain::CloudApi,
+        "/cloudmedia/info/pc/v1/usage-mycloud",
+    ),
+    CommandSpec::new(12749, ApiDomain::CloudApi, "/cloudmedia/info/pc/v2/usage"),
+    CommandSpec::new(
+        12750,
+        ApiDomain::CloudApi,
+        "/cloudmedia/onboarding/pc/ack/v2",
+    ),
+    CommandSpec::new(
+        12752,
+        ApiDomain::CloudApi,
+        "/zalocloud/migration/v1/getuploadurl",
+    ),
+    CommandSpec::new(
+        12753,
+        ApiDomain::CloudApi,
+        "/zalocloud/migration/v1/migraterecent",
+    ),
+    CommandSpec::new(
+        12754,
+        ApiDomain::CloudApi,
+        "/zalocloud/cloudinfopcweb/v1/info",
+    ),
+    CommandSpec::new(
+        12755,
+        ApiDomain::CloudApi,
+        "/zalocloudqos/cloudqueue/pc/v1/qosallqueue/file",
+    ),
+    CommandSpec::new(
+        12756,
+        ApiDomain::CloudApi,
+        "/cloudmedia/info/pc/v1/cloud-settings",
+    ),
+    CommandSpec::new(
+        12757,
+        ApiDomain::CloudFamilyApi,
+        "/zfamily/pc/family-profile/v1/family",
+    ),
+    CommandSpec::new(
+        12758,
+        ApiDomain::CloudApi,
+        "/cloudmedia/info/pc/v1/family-usage",
+    ),
+    CommandSpec::new(12759, ApiDomain::Auth, "/api/getFamilyViewerKey"),
+    CommandSpec::new(
+        12760,
+        ApiDomain::CloudApi,
+        "/cloudmedia/info/v1/cancel-subscription",
+    ),
+    CommandSpec::new(12761, ApiDomain::CloudApi, "/cloudmedia/queue/pc/verify"),
     CommandSpec::new(12888, ApiDomain::File, "/api/transfer-sync-v2/request-sync"),
     CommandSpec::new(13000, ApiDomain::File, "/api/group/asyncfile/upload"),
     CommandSpec::new(13001, ApiDomain::File, "/api/group/asyncfile/msg"),
@@ -717,3 +788,11 @@ pub const COMMAND_REGISTRY: &[CommandSpec] = &[
     ),
     CommandSpec::new(31582, ApiDomain::Profile, "/api/social/profile/reportabuse"),
 ];
+
+/// Cross-namespace commands whose numeric ID collides with an entry in [`COMMAND_REGISTRY`].
+/// Kept separate so [`COMMAND_REGISTRY`] remains strictly unique for binary-search lookup.
+pub const COMMAND_COLLISIONS: &[CommandSpec] = &[CommandSpec::new(
+    12743,
+    ApiDomain::CloudApi,
+    "/cloudmedia/downloadurls/pc/v1",
+)];
