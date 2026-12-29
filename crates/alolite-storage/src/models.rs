@@ -507,7 +507,7 @@ pub fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
             reply_to_text = cached.reply_to_text();
             let r_summaries = alolite_protocol::messaging::reactions::parse_reactions(&val);
             if !r_summaries.is_empty() {
-                reactions = alolite_protocol::messaging::reactions::legacy_emojis(&r_summaries);
+                reactions = alolite_protocol::messaging::reactions::active_emojis(&r_summaries);
             } else {
                 reactions = cached.reactions();
             }
