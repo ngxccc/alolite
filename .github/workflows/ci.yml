@@ -89,7 +89,7 @@ jobs:
         run: bun run check:arch
 
       - name: Docs Lint
-        uses: ngxccc/engineered-skills/.github/actions/docs-lint@main
+        uses: ngxccc/engineered-skills/.github/actions/docs-lint@5d0df41985e51a72e604f36092c51f9ceba52b71 # main
 
       - name: Check PR File Size Notices
         if: github.event_name == 'pull_request' && needs.changes.outputs.arch_check == 'true'
