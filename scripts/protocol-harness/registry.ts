@@ -21,7 +21,7 @@ export interface RegistryIndex {
 
 export const DOMAIN_PRESETS: Record<string, readonly string[]> = {
   all: [],
-  auth: ["Auth", "QrCode", "Zwid"],
+  auth: ["Auth", "AExtra", "QrCode", "Zwid"],
   chat: [
     "Chat",
     "ChatE2ee",
