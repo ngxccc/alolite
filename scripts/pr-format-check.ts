@@ -47,7 +47,22 @@ export interface PrFormatResult {
 }
 
 function stripHtmlComments(text: string): string {
-  return text.replace(/<!--[\s\S]*?-->/g, "");
+  const chunks: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf("<!--", cursor);
+    if (start === -1) {
+      chunks.push(text.slice(cursor));
+      break;
+    }
+    chunks.push(text.slice(cursor, start));
+    const end = text.indexOf("-->", start + 4);
+    if (end === -1) {
+      break;
+    }
+    cursor = end + 3;
+  }
+  return chunks.join("");
 }
 
 function parseH2Sections(body: string): Array<{ heading: string; content: string }> {
