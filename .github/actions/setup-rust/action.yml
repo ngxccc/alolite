@@ -198,6 +198,9 @@ runs:
         if ! pkg-config --exists libpulse-simple; then
           missing_pkgs+=(libpulse-dev)
         fi
+        if ! pkg-config --exists libpipewire-0.3; then
+          missing_pkgs+=(libpipewire-0.3-dev libclang-dev)
+        fi
         if ! pkg-config --exists openh264; then
           missing_pkgs+=(libopenh264-dev)
         fi

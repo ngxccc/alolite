@@ -7,9 +7,13 @@ pub mod dfn_weights;
 pub mod engine;
 pub mod leveler;
 pub mod limiter;
+#[cfg(target_os = "linux")]
+#[cfg(all(alolite_call_native, target_os = "linux"))]
+pub mod linux_audio;
 pub mod media_timer;
 pub mod neteq;
 pub mod opus_codec;
+pub mod pipewire_audio;
 pub mod screen;
 pub mod teardown;
 pub mod video;
@@ -65,10 +69,19 @@ pub use audio_backend::{NativeAudioBackend, NativeCapture, NativePlayback};
 pub use audio_backend::{PulseAudioBackend, PulseCapture, PulsePlayback};
 pub use leveler::{AudioLeveler, LevelerConfig};
 pub use limiter::{GainRamp, LookaheadLimiter, PcmGainLimiter, LIMITER_BLOCK_SAMPLES};
+#[cfg(all(alolite_call_native, target_os = "linux"))]
+pub use linux_audio::{LinuxAudioBackend, LinuxCapture, LinuxPlayback};
 pub use neteq::{NetEq, NetEqConfig, PopOutcome};
 #[cfg(alolite_call_native)]
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
 pub use opus_codec::{NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend};
+#[cfg(target_os = "linux")]
+pub use pipewire_audio::{
+    audio_backend_preference, is_pipewire_runtime_available, parse_audio_backend_preference,
+    resolve_pipewire_socket_path, AudioBackendPreference,
+};
+#[cfg(all(alolite_call_native, target_os = "linux"))]
+pub use pipewire_audio::{PipeWireAudioBackend, PipeWireCapture, PipeWirePlayback};
 
 #[cfg(all(target_os = "linux", feature = "call"))]
 pub use screen::XdgPortalScreenCapture;
