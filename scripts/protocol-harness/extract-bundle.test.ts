@@ -11,7 +11,14 @@ import {
   runExtract,
 } from "./extract-bundle.ts";
 import { parseHttpTableSource } from "./registry.ts";
-import { prepareUnpackedApp, readAsarHeader, unpackAsar } from "./unpack.ts";
+import {
+  assertAllowedDownloadUrl,
+  extractVersionFromFilename,
+  parseUnpackCli,
+  prepareUnpackedApp,
+  readAsarHeader,
+  unpackAsar,
+} from "./unpack.ts";
 
 function buildSyntheticAsar(
   entries: Array<{ path: string; content: string; unpacked?: boolean }>,
@@ -413,5 +420,31 @@ describe("protocol-harness extract-bundle", () => {
     expect(logout?.methods.map((m) => m.name)).toEqual(["logOutV2"]);
     expect(family?.domain).toBe("CloudFamilyApi");
     expect(family?.rustRegistered).toBe(true);
+  });
+
+  test("parses unpack CLI flags, latest alias, versions, and download host allowlist", () => {
+    const cliLatest = parseUnpackCli(["latest", "--check", "--platform", "mac-arm64"]);
+    expect(cliLatest.latest).toBe(true);
+    expect(cliLatest.check).toBe(true);
+    expect(cliLatest.platform).toBe("mac-arm64");
+
+    const cliFlag = parseUnpackCli(["--latest", "--force", "--out", "temp/custom", "--js-only"]);
+    expect(cliFlag.latest).toBe(true);
+    expect(cliFlag.force).toBe(true);
+    expect(cliFlag.workDir).toBe("temp/custom");
+    expect(cliFlag.jsOnly).toBe(true);
+
+    expect(parseUnpackCli(["-i", "app.asar"]).input).toBe("app.asar");
+    expect(() => parseUnpackCli(["--platform", "linux"])).toThrow(/Unknown platform/);
+
+    expect(extractVersionFromFilename("ZaloSetup-x64-26.12.20.exe")).toBe("26.12.20");
+    expect(extractVersionFromFilename("ZaloSetup-universal-26.12.20.dmg")).toBe("26.12.20");
+
+    expect(
+      assertAllowedDownloadUrl("https://res-download-pc-te-vnso-tt-59.zadn.vn/win/app.exe")
+        .hostname,
+    ).toBe("res-download-pc-te-vnso-tt-59.zadn.vn");
+    expect(() => assertAllowedDownloadUrl("http://zalo.me/file.exe")).toThrow(/non-HTTPS/);
+    expect(() => assertAllowedDownloadUrl("https://evil.example/file.exe")).toThrow(/untrusted/);
   });
 });

@@ -11,17 +11,21 @@ import { spawnSync } from "node:child_process";
 import {
   closeSync,
   copyFileSync,
+  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { basename, extname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 export interface AsarFileNode {
   size?: number;
@@ -392,4 +396,257 @@ export function cleanupWorkDir(workDir: string | undefined): void {
   if (existsSync(workDir)) {
     rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+export type LatestPlatform = "win-x64" | "win-x86" | "mac-arm64" | "mac-legacy";
+
+interface PlatformSpec {
+  query: string;
+  userAgent: string;
+}
+
+const DOWNLOAD_ENDPOINT = "https://zalo.me/download/zalo-pc";
+const ALLOWED_DOWNLOAD_HOST_SUFFIXES = [".zadn.vn", ".zalo.me", ".zaloapp.com"] as const;
+const PLATFORM_SPECS: Record<LatestPlatform, PlatformSpec> = {
+  "win-x64": {
+    query: "utm=90000&client_type=windows&os_version=10.0&arch=x64",
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+  },
+  "win-x86": {
+    query: "utm=90000&client_type=windows&os_version=10.0&arch=x86",
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+  },
+  "mac-arm64": {
+    query: "utm=90000&client_type=mac&os_version=14.5.0&arch=arm64",
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+  },
+  "mac-legacy": {
+    query: "utm=90000&client_type=mac&os_version=11",
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+  },
+};
+
+export interface LatestInstallerInfo {
+  platform: LatestPlatform;
+  version: string;
+  filename: string;
+  url: string;
+}
+
+export function assertAllowedDownloadUrl(rawUrl: string): URL {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Refusing non-HTTPS download URL: ${rawUrl}`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  const allowed =
+    host === "zalo.me" || ALLOWED_DOWNLOAD_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  if (!allowed) {
+    throw new Error(`Refusing untrusted download host: ${host}`);
+  }
+  return parsed;
+}
+
+export function extractVersionFromFilename(filename: string): string {
+  return filename
+    .replace(/^ZaloSetup-/i, "")
+    .replace(/^(?:x64|x86|universal|arm64)-/i, "")
+    .replace(/\.(?:exe|dmg|zip|7z|tar\.gz)$/i, "");
+}
+
+function sanitizeInstallerFilename(rawUrl: string): string {
+  const parsed = new URL(rawUrl);
+  const rawName = basename(decodeURIComponent(parsed.pathname));
+  const safe = rawName.replace(/[^A-Za-z0-9._-]+/g, "_");
+  if (!safe || safe === "." || safe === ".." || safe.toLowerCase() === "zalo-pc") {
+    throw new Error(`Failed to resolve installer filename from: ${rawUrl}`);
+  }
+  return safe;
+}
+
+export async function resolveLatestInstaller(
+  platform: LatestPlatform = "win-x64",
+): Promise<LatestInstallerInfo> {
+  const spec = PLATFORM_SPECS[platform];
+  const dynamicUrl = `${DOWNLOAD_ENDPOINT}?${spec.query}`;
+  const res = await fetch(dynamicUrl, {
+    method: "HEAD",
+    redirect: "follow",
+    headers: { "User-Agent": spec.userAgent },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to resolve latest installer (${res.status} ${res.statusText})`);
+  }
+  const finalUrl = assertAllowedDownloadUrl(res.url).toString();
+  const filename = sanitizeInstallerFilename(finalUrl);
+  const version = extractVersionFromFilename(filename);
+  return { platform, version, filename, url: finalUrl };
+}
+
+export async function downloadLatestInstaller(options: {
+  platform?: LatestPlatform;
+  outDir?: string;
+  force?: boolean;
+}): Promise<LatestInstallerInfo & { installerPath: string; targetDir: string; cached: boolean }> {
+  const platform = options.platform ?? "win-x64";
+  const info = await resolveLatestInstaller(platform);
+  const targetDir = resolve(options.outDir ?? join(process.cwd(), "temp", `zalo-${info.version}`));
+  mkdirSync(targetDir, { recursive: true });
+
+  const installerPath = assertInsideRoot(targetDir, join(targetDir, info.filename));
+  if (!options.force && existsSync(installerPath)) {
+    return { ...info, installerPath, targetDir, cached: true };
+  }
+
+  const spec = PLATFORM_SPECS[platform];
+  const res = await fetch(info.url, {
+    method: "GET",
+    redirect: "follow",
+    headers: { "User-Agent": spec.userAgent },
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`Download failed (${res.status} ${res.statusText}) for ${info.url}`);
+  }
+  assertAllowedDownloadUrl(res.url);
+
+  const partPath = `${installerPath}.part`;
+  try {
+    const nodeReadable = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
+    await pipeline(nodeReadable, createWriteStream(partPath));
+    renameSync(partPath, installerPath);
+  } catch (err) {
+    if (existsSync(partPath)) rmSync(partPath, { force: true });
+    throw err;
+  }
+
+  return { ...info, installerPath, targetDir, cached: false };
+}
+
+export interface UnpackCliOptions {
+  input: string;
+  latest: boolean;
+  check: boolean;
+  force: boolean;
+  platform: LatestPlatform;
+  workDir: string;
+  jsOnly: boolean;
+  help: boolean;
+}
+
+export function parseUnpackCli(argv: readonly string[]): UnpackCliOptions {
+  const opts: UnpackCliOptions = {
+    input: "",
+    latest: false,
+    check: false,
+    force: false,
+    platform: "win-x64",
+    workDir: "",
+    jsOnly: false,
+    help: false,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i] ?? "";
+    if (a === "--latest") opts.latest = true;
+    else if (a === "--check") opts.check = true;
+    else if (a === "--force") opts.force = true;
+    else if (a === "--js-only") opts.jsOnly = true;
+    else if (a === "--help" || a === "-h") opts.help = true;
+    else if ((a === "--input" || a === "-i") && argv[i + 1]) opts.input = argv[++i] ?? "";
+    else if ((a === "--work-dir" || a === "--out" || a === "-o") && argv[i + 1]) {
+      opts.workDir = argv[++i] ?? "";
+    } else if (a === "--platform" && argv[i + 1]) {
+      const p = (argv[++i] ?? "").toLowerCase();
+      if (p in PLATFORM_SPECS) {
+        opts.platform = p as LatestPlatform;
+      } else {
+        throw new Error(
+          `Unknown platform '${p}'. Expected one of: ${Object.keys(PLATFORM_SPECS).join(", ")}`,
+        );
+      }
+    } else if (!a.startsWith("-") && !opts.input) {
+      if (a.toLowerCase() === "latest") opts.latest = true;
+      else opts.input = a;
+    } else {
+      throw new Error(`Unknown option: ${a}`);
+    }
+  }
+
+  return opts;
+}
+
+function printUnpackUsage(): void {
+  console.log(
+    [
+      "Usage:",
+      "  bun run harness:unpack -- <installer|app.asar|dir> [options]",
+      "  bun run harness:unpack -- --latest [options]",
+      "  bun run harness:unpack -- latest [options]",
+      "",
+      "Options:",
+      "  -i, --input <path>      Local installer, archive, .asar file, or directory",
+      "  --latest                Download the latest upstream desktop installer before unpacking",
+      "  --check                 With --latest, print resolved version and URL without downloading",
+      "  --force                 Re-download and re-extract even if cached output exists",
+      "  --platform <name>       win-x64 (default), win-x86, mac-arm64, mac-legacy",
+      "  -o, --out <dir>         Target directory (defaults to temp/zalo-<version> for --latest)",
+      "  --work-dir <dir>        Alias for --out",
+      "  --js-only               Extract only JS distribution directories and package.json",
+      "  -h, --help              Show this help",
+    ].join("\n"),
+  );
+}
+
+if (import.meta.main) {
+  (async () => {
+    let opts: UnpackCliOptions;
+    try {
+      opts = parseUnpackCli(process.argv.slice(2));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      printUnpackUsage();
+      process.exit(2);
+    }
+
+    if (opts.help || (!opts.latest && !opts.input)) {
+      printUnpackUsage();
+      process.exit(opts.help ? 0 : 2);
+    }
+
+    let inputPath = opts.input;
+    let workDir = opts.workDir || undefined;
+
+    if (opts.latest) {
+      if (opts.check) {
+        const info = await resolveLatestInstaller(opts.platform);
+        console.log(JSON.stringify(info, null, 2));
+        return;
+      }
+      const downloaded = await downloadLatestInstaller({
+        platform: opts.platform,
+        outDir: workDir,
+        force: opts.force,
+      });
+      inputPath = downloaded.installerPath;
+      workDir = join(downloaded.targetDir, "work");
+      if (opts.force && existsSync(workDir)) {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+      console.error(
+        downloaded.cached
+          ? `Using cached installer: ${downloaded.installerPath} (v${downloaded.version})`
+          : `Downloaded installer: ${downloaded.installerPath} (v${downloaded.version})`,
+      );
+    }
+
+    const result = prepareUnpackedApp({
+      inputPath,
+      workDir,
+      jsOnly: opts.jsOnly,
+    });
+    console.log(JSON.stringify(result, null, 2));
+  })().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 }
