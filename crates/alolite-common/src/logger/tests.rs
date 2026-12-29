@@ -45,7 +45,7 @@ fn test_log_filter_default_and_off() {
 }
 
 #[test]
-fn test_parse_http_dump_flags_and_aliases() {
+fn test_parse_http_dump_flags() {
     assert_eq!(parse_http_dump_flags(&[]), (false, false));
     assert_eq!(
         parse_http_dump_flags(&["--dump-http".into()]),
@@ -55,9 +55,12 @@ fn test_parse_http_dump_flags_and_aliases() {
         parse_http_dump_flags(&["--dump-http-raw".into()]),
         (false, true)
     );
-    assert_eq!(parse_http_dump_flags(&["-d".into()]), (true, false));
-    assert_eq!(parse_http_dump_flags(&["--dump".into()]), (true, false));
-    assert_eq!(parse_http_dump_flags(&["--dump-raw".into()]), (false, true));
+    assert_eq!(parse_http_dump_flags(&["-d".into()]), (false, false));
+    assert_eq!(parse_http_dump_flags(&["--dump".into()]), (false, false));
+    assert_eq!(
+        parse_http_dump_flags(&["--dump-raw".into()]),
+        (false, false)
+    );
 }
 
 #[test]

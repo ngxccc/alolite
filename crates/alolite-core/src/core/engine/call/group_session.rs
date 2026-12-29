@@ -508,18 +508,6 @@ impl CoreEngine {
             .await
     }
 
-    pub async fn join_group_call_sfu(
-        &self,
-        req: GroupJoinSfuRequest,
-        sfu_socket: UdpSocket,
-        sfu_addr: SocketAddr,
-        srtp: SrtpContext,
-    ) -> Result<()> {
-        self.call_manager
-            .join_group_call_sfu(req, sfu_socket, sfu_addr, srtp)
-            .await
-    }
-
     pub async fn join_group_call_sfu_opus(
         &self,
         req: GroupJoinSfuRequest,
