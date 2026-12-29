@@ -60,6 +60,7 @@ export interface CaptureEntry {
 export interface DecodeOptions {
   key: Buffer | null;
   domain?: string;
+  filter?: string | null;
   filterRe?: RegExp | null;
   registry?: RegistryIndex;
   anonymizeIds?: boolean;
@@ -331,10 +332,28 @@ function safeOriginPath(rawUrl: string): { originUrl: string; path: string; quer
   }
 }
 
+function matchesTextFilter(
+  filterText: string | null,
+  filterRe: RegExp | null,
+  ...haystacks: string[]
+): boolean {
+  if (filterText) {
+    const needle = filterText.toLowerCase();
+    if (!haystacks.some((h) => h.toLowerCase().includes(needle))) {
+      return false;
+    }
+  }
+  if (filterRe && !haystacks.some((h) => filterRe.test(h))) {
+    return false;
+  }
+  return true;
+}
+
 function shouldKeepHttp(
   url: string,
   path: string,
   domainSelection: string,
+  filterText: string | null,
   filterRe: RegExp | null,
   registry: RegistryIndex,
 ): { keep: boolean; cmdId?: number; domain?: string; registered: boolean } {
@@ -343,7 +362,7 @@ function shouldKeepHttp(
   if (!matchesDomainSelection(domainSelection, spec, path)) {
     return { keep: false, cmdId: spec?.id, domain: spec?.domain, registered };
   }
-  if (filterRe && !filterRe.test(url) && !filterRe.test(path)) {
+  if (!matchesTextFilter(filterText, filterRe, url, path)) {
     return { keep: false, cmdId: spec?.id, domain: spec?.domain, registered };
   }
   return { keep: true, cmdId: spec?.id, domain: spec?.domain, registered };
@@ -353,6 +372,7 @@ function shouldKeepWs(
   path: string,
   wsFrame: CaptureEntry["wsFrame"],
   domainSelection: string,
+  filterText: string | null,
   filterRe: RegExp | null,
 ): boolean {
   const serialized = JSON.stringify(wsFrame ?? {});
@@ -362,15 +382,13 @@ function shouldKeepWs(
       return false;
     }
   }
-  if (filterRe && !filterRe.test(path) && !filterRe.test(serialized)) {
-    return false;
-  }
-  return true;
+  return matchesTextFilter(filterText, filterRe, path, serialized);
 }
 
 export function decodeHar(harJson: unknown, options: DecodeOptions): CaptureEntry[] {
-  const registry = options.registry ?? { byPath: new Map(), all: [] };
+  const registry = options.registry ?? { byPath: new Map(), byId: new Map(), all: [] };
   const domainSelection = options.domain ?? "all";
+  const filterText = options.filter ?? null;
   const filterRe = options.filterRe ?? null;
   const log = (harJson as { log?: { entries?: unknown[] } })?.log;
   const entries = Array.isArray(log?.entries) ? log.entries : [];
@@ -403,7 +421,7 @@ export function decodeHar(harJson: unknown, options: DecodeOptions): CaptureEntr
       for (const msg of entry._webSocketMessages) {
         const isBinary = msg.opcode === 2;
         const wsFrame = decodeWsPayload(options.key, msg.data ?? "", isBinary);
-        if (shouldKeepWs(path, wsFrame, domainSelection, filterRe)) {
+        if (shouldKeepWs(path, wsFrame, domainSelection, filterText, filterRe)) {
           results.push({
             ts: entry.startedDateTime,
             kind: "ws",
@@ -417,7 +435,7 @@ export function decodeHar(harJson: unknown, options: DecodeOptions): CaptureEntr
       continue;
     }
 
-    const match = shouldKeepHttp(url, path, domainSelection, filterRe, registry);
+    const match = shouldKeepHttp(url, path, domainSelection, filterText, filterRe, registry);
     if (!match.keep) {
       continue;
     }
@@ -453,8 +471,9 @@ export function decodeHar(harJson: unknown, options: DecodeOptions): CaptureEntr
 }
 
 export function decodeJsonl(jsonlText: string, options: DecodeOptions): CaptureEntry[] {
-  const registry = options.registry ?? { byPath: new Map(), all: [] };
+  const registry = options.registry ?? { byPath: new Map(), byId: new Map(), all: [] };
   const domainSelection = options.domain ?? "all";
+  const filterText = options.filter ?? null;
   const filterRe = options.filterRe ?? null;
   const results: CaptureEntry[] = [];
 
@@ -479,7 +498,7 @@ export function decodeJsonl(jsonlText: string, options: DecodeOptions): CaptureE
 
     if (rec.kind === "ws") {
       const wsFrame = decodeWsPayload(options.key, rec.data ?? "", Boolean(rec.is_binary));
-      if (shouldKeepWs(path, wsFrame, domainSelection, filterRe)) {
+      if (shouldKeepWs(path, wsFrame, domainSelection, filterText, filterRe)) {
         results.push({
           ts: rec.ts,
           kind: "ws",
@@ -492,7 +511,7 @@ export function decodeJsonl(jsonlText: string, options: DecodeOptions): CaptureE
       continue;
     }
 
-    const match = shouldKeepHttp(url, path, domainSelection, filterRe, registry);
+    const match = shouldKeepHttp(url, path, domainSelection, filterText, filterRe, registry);
     if (!match.keep) {
       continue;
     }
@@ -656,7 +675,7 @@ function printUsage(): void {
       "  --session <file>        Read zpw_enk from a local session.json",
       "  --zpw-enk <key>         AES key (16/32 bytes raw or base64); or set ZPW_ENK env",
       "  --domain <name>         Filter by preset, ApiDomain name, or 'unregistered' (default: all)",
-      "  --filter <regex>        Additional case-insensitive regex filter on URL/path/WS payload",
+      "  --filter <text>         Case-insensitive substring filter on URL/path/WS payload",
       "  --anonymize-ids         Replace user/group/peer IDs and names with deterministic aliases",
       "  --schema                Output clean merged JSON key/type schemas per endpoint",
       "  --raw <base64>          Decrypt and redact a single Base64 AES payload",
@@ -754,11 +773,10 @@ if (import.meta.main) {
   }
 
   const text = readFileSync(opts.input, "utf8");
-  const filterRe = opts.filter ? new RegExp(opts.filter, "i") : null;
   const decodeOpts: DecodeOptions = {
     key,
     domain: opts.domain,
-    filterRe,
+    filter: opts.filter ?? null,
     registry,
     anonymizeIds: opts.anonymizeIds,
   };

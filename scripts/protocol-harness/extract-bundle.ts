@@ -12,7 +12,17 @@
  *   - Diff against `crates/alolite-protocol/src/registry/http_table.rs`
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   DOMAIN_PRESETS,
@@ -457,30 +467,46 @@ export function parseWasmExports(bytes: Uint8Array): WasmExportEntry[] {
   return exports.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
 }
 
+function readRegularFileIfWithinLimit(filePath: string, maxBytes: number): Buffer | null {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size <= 0 || st.size > maxBytes) {
+      return null;
+    }
+    return readFileSync(fd);
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function scanWasmModules(appDir: string): WasmModuleInfo[] {
   const results: WasmModuleInfo[] = [];
   const walk = (dir: string, depth: number): void => {
     if (depth > 5) return;
-    let names: string[];
+    let entries;
     try {
-      names = readdirSync(dir);
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    for (const name of names) {
+    for (const entry of entries) {
+      const name = entry.name;
       if (name === "node_modules" || name === ".git" || name === "__pycache__") continue;
       const full = join(dir, name);
-      let st;
-      try {
-        st = statSync(full);
-      } catch {
-        continue;
-      }
-      if (st.isDirectory()) {
+      if (entry.isDirectory()) {
         walk(full, depth + 1);
-      } else if (name.endsWith(".wasm") && st.size > 0 && st.size <= MAX_JS_BYTES) {
+      } else if (entry.isFile() && name.endsWith(".wasm")) {
+        const buf = readRegularFileIfWithinLimit(full, MAX_JS_BYTES);
+        if (!buf) continue;
         try {
-          const buf = readFileSync(full);
           const exports = parseWasmExports(buf);
           const sha256 = createHash("sha256").update(buf).digest("hex");
           results.push({
@@ -981,26 +1007,23 @@ function scanProtoFiles(appDir: string): ProtoFileInfo[] {
   const results: ProtoFileInfo[] = [];
   const walk = (dir: string, depth: number): void => {
     if (depth > 5) return;
-    let names: string[];
+    let entries;
     try {
-      names = readdirSync(dir);
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    for (const name of names) {
+    for (const entry of entries) {
+      const name = entry.name;
       if (name === "node_modules" || name === ".git" || name === "__pycache__") continue;
       const full = join(dir, name);
-      let st;
-      try {
-        st = statSync(full);
-      } catch {
-        continue;
-      }
-      if (st.isDirectory()) {
+      if (entry.isDirectory()) {
         walk(full, depth + 1);
-      } else if (name.endsWith(".proto") && st.size > 0 && st.size <= 5_000_000) {
+      } else if (entry.isFile() && name.endsWith(".proto")) {
+        const buf = readRegularFileIfWithinLimit(full, 5_000_000);
+        if (!buf) continue;
         try {
-          const text = readFileSync(full, "utf8");
+          const text = buf.toString("utf8");
           const syntax = text.match(/^\s*syntax\s*=\s*"([^"]+)"/m)?.[1];
           const packageName = text.match(/^\s*package\s+([A-Za-z0-9_.]+)\s*;/m)?.[1];
           const messages = [
@@ -1821,7 +1844,7 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
     });
     const registryDiff = computeRegistryDiff(allEndpoints, rustRegistry);
 
-    const filterRe = options.filter ? new RegExp(options.filter, "i") : null;
+    const filterNeedle = options.filter ? options.filter.toLowerCase() : "";
     const filteredEndpoints = allEndpoints.filter((ep) => {
       const fakeCmd = ep.rustRegistered
         ? { id: ep.cmdId ?? 0, domain: ep.rustDomain ?? ep.domain, path: ep.path }
@@ -1834,9 +1857,9 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
           ? !ep.rustRegistered
           : matchesDomainSelection(options.domain, fakeCmd, ep.path);
       if (!domainMatch) return false;
-      if (!filterRe) return true;
+      if (!filterNeedle) return true;
       const hay = `${ep.cmdId ?? ""} ${ep.domain} ${ep.path} ${ep.methods.map((m) => m.name).join(" ")}`;
-      return filterRe.test(hay);
+      return hay.toLowerCase().includes(filterNeedle);
     });
 
     const wsCommands = [...mergedWs.values()].sort(
@@ -1957,7 +1980,7 @@ function printUsage(): void {
       "  --work-dir <path>       Working directory for archive/ASAR unpacking",
       "  --format <json|markdown> Output format (default: json)",
       "  --domain <name>         Filter by preset, ApiDomain name, or 'unregistered' (default: all)",
-      "  --filter <regex>        Case-insensitive regex on cmdId, domain, path, or method name",
+      "  --filter <text>         Case-insensitive substring on cmdId, domain, path, or method name",
       "  --keep-unpacked         Keep extracted archive/ASAR directory after finishing",
       "  --no-response-hints     Skip caller-side response property scanning",
       "  --summary               Print concise extraction stats to stderr",
