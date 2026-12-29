@@ -56,6 +56,7 @@ export const DOMAIN_PRESETS: Record<string, readonly string[]> = {
   ],
   sync: ["SyncAction", "BackupPcMobile", "FallbackLp"],
   business: ["Catalog", "Label", "AiFeatures"],
+  consent: ["Consent"],
 };
 
 const DEFAULT_TABLE_REL = "crates/alolite-protocol/src/registry/http_table.rs";

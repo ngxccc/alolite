@@ -45,13 +45,24 @@ export interface ExtractedEndpoint {
   rustRegistered: boolean;
   rustDomain?: string;
   rustPath?: string;
+  /** Distinct call-site paths sharing the same numeric cmdId (e.g. legacy aliases or server collisions). */
+  collisionPaths?: string[];
   methods: ExtractedMethodCall[];
 }
 
 export interface WsCommandConstant {
   name: string;
   code: number;
-  group: "ws" | "signal";
+  group: "ws" | "signal" | "e2ee" | "close";
+}
+
+export interface ProtoFileInfo {
+  file: string;
+  syntax?: string;
+  packageName?: string;
+  messageCount: number;
+  messages: string[];
+  enums: string[];
 }
 
 export interface RegistryDiff {
@@ -94,11 +105,14 @@ export interface ExtractReport {
     wsCommands: number;
     wasmModules: number;
     wasmExports: number;
+    protoFiles: number;
+    protoMessages: number;
   };
   registryDiff: RegistryDiff;
   httpEndpoints: ExtractedEndpoint[];
   wsCommands: WsCommandConstant[];
   wasmModules: WasmModuleInfo[];
+  protoFiles: ProtoFileInfo[];
 }
 
 const MAX_JS_BYTES = 45_000_000;
@@ -143,6 +157,10 @@ const IGNORED_RESPONSE_PROPS = new Set([
   "default",
   "constructor",
   "prototype",
+  "preventDefault",
+  "stopPropagation",
+  "target",
+  "currentTarget",
 ]);
 
 const IGNORED_PARAM_KEYS = new Set([
@@ -791,31 +809,113 @@ export function extractRegistryEntries(source: string): RawRegistryEntry[] {
   return [...byId.values()].sort((a, b) => a.cmdId - b.cmdId);
 }
 
-/** Extract WebSocket command constants (`AUTHEN`, `PUSH_MSG_1_1`, etc.). */
+/** Extract WebSocket command constants (`AUTHEN`, `SignalCommands`, `E2eeMap`, close codes). */
 export function extractWsCommands(source: string): WsCommandConstant[] {
   const out = new Map<string, WsCommandConstant>();
 
-  const collectEnumAround = (needle: string, group: "ws" | "signal"): void => {
+  const collectPairs = (body: string, group: WsCommandConstant["group"], prefix = ""): void => {
+    for (const m of body.matchAll(/([A-Z][A-Z0-9_]+):(\d+(?:[eE]\d+)?)/g)) {
+      const rawName = m[1];
+      const code = parseJsInt(m[2] ?? "");
+      if (!rawName || code === null) continue;
+      const name = prefix ? `${prefix}_${rawName}` : rawName;
+      out.set(`${group}:${name}:${code}`, { name, code, group });
+    }
+  };
+
+  const collectEnumAround = (needle: string, group: WsCommandConstant["group"]): void => {
     const idx = source.indexOf(needle);
     if (idx < 0) return;
     const open = source.lastIndexOf("{", idx);
     if (open < 0 || idx - open > 3000) return;
     const close = findMatchingClose(source, open, "{", "}", 8000);
     if (close < 0) return;
-    const body = source.slice(open + 1, close);
-    for (const m of body.matchAll(/([A-Z][A-Z0-9_]+):(\d+(?:e\d+)?)/g)) {
-      const name = m[1];
-      const code = parseJsInt(m[2] ?? "");
-      if (!name || code === null) continue;
-      out.set(`${group}:${name}:${code}`, { name, code, group });
-    }
+    collectPairs(source.slice(open + 1, close), group);
   };
 
   collectEnumAround("PUSH_MSG_1_1:501", "ws");
   collectEnumAround("PUSH_MSG_GROUP:521", "ws");
-  collectEnumAround("GET_LIST_GROUP_PREKEY", "signal");
+  collectEnumAround("MSG_11_PC_SF_ID:713", "e2ee");
+  collectEnumAround("NOT_AUTHENTICATED:3e3", "close");
 
-  return [...out.values()].sort((a, b) => a.code - b.code || a.name.localeCompare(b.name));
+  const sigIdx = source.indexOf("SignalCommands:");
+  if (sigIdx >= 0) {
+    const open = source.indexOf("{", sigIdx);
+    const close = open >= 0 ? findMatchingClose(source, open, "{", "}", 8000) : -1;
+    if (open >= 0 && close > open) {
+      const outer = source.slice(open + 1, close);
+      for (const m of outer.matchAll(/([A-Z][A-Z0-9_]+):\{/g)) {
+        const subName = m[1];
+        const subOpen = (m.index ?? 0) + m[0].length - 1;
+        const subClose = findMatchingClose(outer, subOpen, "{", "}", 4000);
+        if (subName && subClose > subOpen) {
+          collectPairs(outer.slice(subOpen + 1, subClose), "signal", subName);
+        }
+      }
+    }
+  }
+
+  return [...out.values()].sort(
+    (a, b) => a.code - b.code || a.group.localeCompare(b.group) || a.name.localeCompare(b.name),
+  );
+}
+
+function scanProtoFiles(appDir: string): ProtoFileInfo[] {
+  const results: ProtoFileInfo[] = [];
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 5) return;
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name === "node_modules" || name === ".git" || name === "__pycache__") continue;
+      const full = join(dir, name);
+      let st;
+      try {
+        st = statSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (name.endsWith(".proto") && st.size > 0 && st.size <= 5_000_000) {
+        try {
+          const text = readFileSync(full, "utf8");
+          const syntax = text.match(/^\s*syntax\s*=\s*"([^"]+)"/m)?.[1];
+          const packageName = text.match(/^\s*package\s+([A-Za-z0-9_.]+)\s*;/m)?.[1];
+          const messages = [
+            ...new Set(
+              [...text.matchAll(/^\s*message\s+([A-Za-z_]\w*)\s*\{/gm)]
+                .map((m) => m[1] ?? "")
+                .filter(Boolean),
+            ),
+          ].sort();
+          const enums = [
+            ...new Set(
+              [...text.matchAll(/^\s*enum\s+([A-Za-z_]\w*)\s*\{/gm)]
+                .map((m) => m[1] ?? "")
+                .filter(Boolean),
+            ),
+          ].sort();
+          results.push({
+            file: relative(appDir, full),
+            syntax,
+            packageName,
+            messageCount: messages.length,
+            messages,
+            enums,
+          });
+        } catch {
+          // Skip unreadable .proto files
+        }
+      }
+    }
+  };
+  walk(appDir, 0);
+  return results.sort((a, b) => a.file.localeCompare(b.file));
 }
 
 function collectObjectLiteralsInCall(body: string, fnRegex: RegExp): string[] {
@@ -945,7 +1045,7 @@ export function extractResponseHints(
   const collectProps = (varName: string, scope: string): void => {
     const esc = escapeRegExp(varName);
     const re = new RegExp(
-      `(?<![\\w$])${esc}\\.([A-Za-z_$][\\w$]*)(?:\\.([A-Za-z_$][\\w$]*))?`,
+      `(?<![\\w$])${esc}\\??\\.([A-Za-z_$][\\w$]*)(?:\\??\\.([A-Za-z_$][\\w$]*))?(?![\\w$])`,
       "g",
     );
     for (const m of scope.matchAll(re)) {
@@ -1531,9 +1631,21 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
         if (!existing) {
           mergedEndpoints.set(key, ep);
         } else if (existing.source === "call-site" && ep.source !== "call-site") {
+          const prevPath = normalizeApiPath(existing.path);
+          const nextPath = normalizeApiPath(ep.path);
+          if (prevPath !== nextPath) {
+            ep.collisionPaths = [...new Set([...(ep.collisionPaths ?? []), prevPath])].sort();
+          }
           mergeMethods(ep.methods, existing.methods);
           mergedEndpoints.set(key, ep);
         } else {
+          const existingPath = normalizeApiPath(existing.path);
+          const incomingPath = normalizeApiPath(ep.path);
+          if (incomingPath !== existingPath) {
+            existing.collisionPaths = [
+              ...new Set([...(existing.collisionPaths ?? []), incomingPath]),
+            ].sort();
+          }
           mergeMethods(existing.methods, ep.methods);
         }
       }
@@ -1569,6 +1681,8 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
     );
     const wasmModules = scanWasmModules(unpacked.appDir);
     const wasmExportsCount = wasmModules.reduce((acc, mod) => acc + mod.exportCount, 0);
+    const protoFiles = scanProtoFiles(unpacked.appDir);
+    const protoMessagesCount = protoFiles.reduce((acc, pf) => acc + pf.messageCount, 0);
 
     return {
       generatedAt: new Date().toISOString(),
@@ -1591,11 +1705,14 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
         wsCommands: wsCommands.length,
         wasmModules: wasmModules.length,
         wasmExports: wasmExportsCount,
+        protoFiles: protoFiles.length,
+        protoMessages: protoMessagesCount,
       },
       registryDiff,
       httpEndpoints: filteredEndpoints,
       wsCommands,
       wasmModules,
+      protoFiles,
     };
   } finally {
     if (!options.keepUnpacked && unpacked.createdWorkDir) {
@@ -1615,6 +1732,7 @@ export function renderMarkdownReport(report: ExtractReport): string {
     `- Registry diff vs \`http_table.rs\`: ${report.registryDiff.matchedCount}/${report.registryDiff.rustTotal} matched, ${report.registryDiff.missingFromRust.length} missing in Rust, ${report.registryDiff.onlyInRust.length} only in Rust, ${report.registryDiff.pathMismatches.length} path mismatches`,
     `- WebSocket constants: ${report.stats.wsCommands}`,
     `- WebAssembly modules: ${report.stats.wasmModules} (${report.stats.wasmExports} exports)`,
+    `- Protobuf schemas: ${report.stats.protoFiles} (${report.stats.protoMessages} messages)`,
     "",
     "## HTTP Endpoints",
     "",

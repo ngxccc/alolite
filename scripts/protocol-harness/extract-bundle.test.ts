@@ -116,6 +116,9 @@ describe("protocol-harness extract-bundle", () => {
   const SYNTHETIC_BUNDLE = `
     const DOMAINS={ALIAS:"alias",CHAT:"chat",CHAT_E2EE:"chat_e2e",VOICE_CALL:"voice_call",GROUP_CLOUD:"group_cloud_message"};
     const WS={AUTHEN:1,PING:2,PUSH_MSG_1_1:501,PUSH_MSG_GROUP:521};
+    const E2EE={MSG_11_PC_SF_ID:713,MSG_11_WEB_SF_ID:715};
+    const CLOSE={NORMAL_CLOSURE:1e3,NOT_AUTHENTICATED:3e3};
+    const SIG={SignalCommands:{INIT:{INIT_SESSION:543},MSG:{RECEIVE_ONEONE:551},ACK:{DELIVER_SEEN_ONEONE:553}}};
     const modules={
       "Vjnf":function(e,t,n){"use strict";n.d(t,"a",(function(){return a})),n.d(t,"b",(function(){return r}));const a=16301,r="/api/v1/emoji-status/friends"},
       "PLyl":function(e,t,n){"use strict";n.d(t,"a",function(){return A}),n.d(t,"c",function(){return d});const a=72,d="/api/banner/v1/info",A=16181},
@@ -166,7 +169,7 @@ describe("protocol-harness extract-bundle", () => {
     }
     async function caller(){
       const res=await Service.listAlias("x");
-      console.log(res.data.items,res.error_code);
+      console.log(res?.data?.items,res.error_code);
       Service.sendText("1","hi").then((r)=>console.log(r.msgId,r.data.ts));
       const {data:{sessionId},error_code}=await Service.getKickoutInfo("tok");
       console.log(sessionId,error_code);
@@ -187,6 +190,13 @@ describe("protocol-harness extract-bundle", () => {
       { name: "PING", code: 2, group: "ws" },
       { name: "PUSH_MSG_1_1", code: 501, group: "ws" },
       { name: "PUSH_MSG_GROUP", code: 521, group: "ws" },
+      { name: "INIT_INIT_SESSION", code: 543, group: "signal" },
+      { name: "MSG_RECEIVE_ONEONE", code: 551, group: "signal" },
+      { name: "ACK_DELIVER_SEEN_ONEONE", code: 553, group: "signal" },
+      { name: "MSG_11_PC_SF_ID", code: 713, group: "e2ee" },
+      { name: "MSG_11_WEB_SF_ID", code: 715, group: "e2ee" },
+      { name: "NORMAL_CLOSURE", code: 1000, group: "close" },
+      { name: "NOT_AUTHENTICATED", code: 3000, group: "close" },
     ]);
 
     const byId = new Map(result.endpoints.map((e) => [e.cmdId, e]));
@@ -243,6 +253,11 @@ describe("protocol-harness extract-bundle", () => {
         [
           { path: "package.json", content: '{"version":"26.11.12"}' },
           { path: "pc-dist/compact-app-pc.deadbeef.js", content: SYNTHETIC_BUNDLE },
+          {
+            path: "pc-dist/signal/MessageProtocol.proto",
+            content:
+              'syntax = "proto2";\npackage Demo;\nmessage SignalMessage {}\nenum Kind { A = 1; }\n',
+          },
         ],
         asarPath,
       );
@@ -271,6 +286,16 @@ describe("protocol-harness extract-bundle", () => {
         1201, 11133, 11146, 12200, 12507, 12602, 13395, 15300, 16000, 16181, 16301,
       ]);
       expect(report.httpEndpoints.every((e) => !e.rustRegistered)).toBe(true);
+      expect(report.protoFiles).toEqual([
+        {
+          file: "pc-dist/signal/MessageProtocol.proto",
+          syntax: "proto2",
+          packageName: "Demo",
+          messageCount: 1,
+          messages: ["SignalMessage"],
+          enums: ["Kind"],
+        },
+      ]);
 
       const md = renderMarkdownReport(report);
       expect(md).toContain("# Static Protocol Extraction Report");
