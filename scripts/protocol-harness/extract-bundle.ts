@@ -40,7 +40,7 @@ export interface ExtractedEndpoint {
   domain: string;
   rawDomain?: string;
   path: string;
-  source: "registry-object" | "registry-helper" | "call-site";
+  source: "registry-object" | "registry-helper" | "registry-enum" | "call-site";
   bundleFile: string;
   rustRegistered: boolean;
   rustDomain?: string;
@@ -699,7 +699,114 @@ interface RawRegistryEntry {
   domain: string;
   rawDomain: string;
   path: string;
-  source: "registry-object" | "registry-helper";
+  source: "registry-object" | "registry-helper" | "registry-enum";
+}
+
+function extractEnumRegistryEntries(source: string): RawRegistryEntry[] {
+  const results: RawRegistryEntry[] = [];
+  const enumRe =
+    /([A-Za-z_$][\w$]*)=function\(([A-Za-z_$][\w$]*)\)\{\s*return\s+\2\[\2\.[A-Za-z_$][\w$]*=\d+/g;
+
+  for (const enumMatch of source.matchAll(enumRe)) {
+    const enumVar = enumMatch[1];
+    const paramVar = enumMatch[2];
+    const startIdx = enumMatch.index;
+    if (!enumVar || !paramVar || startIdx === undefined) continue;
+
+    const fnBrace = source.indexOf("{", startIdx);
+    if (fnBrace < 0) continue;
+    const fnClose = findMatchingClose(source, fnBrace, "{", "}", 20_000);
+    if (fnClose < 0) continue;
+
+    const enumBody = source.slice(fnBrace + 1, fnClose);
+    const members = new Map<string, number>();
+    const paramEsc = escapeRegExp(paramVar);
+    const memberRe = new RegExp(
+      `(?<![\\w$])${paramEsc}\\.([A-Za-z_$][\\w$]*)=(\\d+(?:[eE]\\d+)?)`,
+      "g",
+    );
+    for (const mm of enumBody.matchAll(memberRe)) {
+      const name = mm[1];
+      const code = parseJsInt(mm[2] ?? "");
+      if (name && code !== null) members.set(name, code);
+    }
+    if (members.size === 0) continue;
+
+    const tail = source.slice(fnClose, Math.min(source.length, fnClose + 12_000));
+    const endBoundary = tail.search(/\},\s*"[^"]+":function\(/);
+    const scope = endBoundary > 0 ? tail.slice(0, endBoundary) : tail;
+
+    const enumEsc = escapeRegExp(enumVar);
+    const helpers: Array<{ name: string; rawDomain: string }> = [];
+    for (const hm of scope.matchAll(
+      /([A-Za-z_$][\w$]*)=\([^)]*\)=>\{Object\([^)]+\)\([^,]+,([^,]+),/g,
+    )) {
+      const name = hm[1];
+      const rawDomain = hm[2]?.trim();
+      if (name && rawDomain) helpers.push({ name, rawDomain });
+    }
+
+    for (const helper of helpers) {
+      const fnEsc = escapeRegExp(helper.name);
+      const callRe = new RegExp(
+        `(?<![\\w$])${fnEsc}\\(${enumEsc}\\.([A-Za-z_$][\\w$]*),"([^"]+)"\\)`,
+        "g",
+      );
+      for (const cm of scope.matchAll(callRe)) {
+        const memberName = cm[1] ?? "";
+        const rawPath = cm[2] ?? "";
+        const cmdId = members.get(memberName);
+        if (cmdId === undefined || !rawPath.startsWith("/")) continue;
+        results.push({
+          cmdId,
+          domain: normalizeDomainName(helper.rawDomain),
+          rawDomain: helper.rawDomain,
+          path: normalizeApiPath(rawPath.split("?")[0] ?? rawPath),
+          source: "registry-enum",
+        });
+      }
+    }
+
+    const tempAssignRe = new RegExp(
+      `([A-Za-z_$][\\w$]*)=${enumEsc}\\.([A-Za-z_$][\\w$]*),([A-Za-z_$][\\w$]*)="([^"]+)",Object\\([^)]+\\)\\([^,]+,([^,]+),\\1,\\3\\)`,
+      "g",
+    );
+    for (const tm of scope.matchAll(tempAssignRe)) {
+      const memberName = tm[2] ?? "";
+      const rawPath = tm[4] ?? "";
+      const rawDomain = tm[5]?.trim() ?? "";
+      const cmdId = members.get(memberName);
+      if (cmdId === undefined || !rawPath.startsWith("/")) continue;
+      results.push({
+        cmdId,
+        domain: normalizeDomainName(rawDomain),
+        rawDomain,
+        path: normalizeApiPath(rawPath.split("?")[0] ?? rawPath),
+        source: "registry-enum",
+      });
+    }
+
+    const directCallRe = new RegExp(
+      `Object\\([^)]+\\)\\([^,]+,([^,]+),${enumEsc}\\.([A-Za-z_$][\\w$]*),"([^"]+)"\\)`,
+      "g",
+    );
+    for (const dm of scope.matchAll(directCallRe)) {
+      const rawDomain = dm[1]?.trim() ?? "";
+      const memberName = dm[2] ?? "";
+      const rawPath = dm[3] ?? "";
+      const cmdId = members.get(memberName);
+      if (cmdId === undefined || !rawPath.startsWith("/")) continue;
+      results.push({
+        cmdId,
+        domain: normalizeDomainName(rawDomain),
+        rawDomain,
+        path: normalizeApiPath(rawPath.split("?")[0] ?? rawPath),
+        source: "registry-enum",
+      });
+    }
+  }
+
+  return results;
 }
 
 function locateRegistryModuleSlice(source: string): string {
@@ -806,7 +913,17 @@ export function extractRegistryEntries(source: string): RawRegistryEntry[] {
     });
   }
 
-  return [...byId.values()].sort((a, b) => a.cmdId - b.cmdId);
+  const enumEntries = extractEnumRegistryEntries(source);
+  const combined = new Map<string, RawRegistryEntry>();
+  for (const entry of byId.values()) {
+    combined.set(`${entry.cmdId}:${entry.path}`, entry);
+  }
+  for (const entry of enumEntries) {
+    const key = `${entry.cmdId}:${entry.path}`;
+    if (!combined.has(key)) combined.set(key, entry);
+  }
+
+  return [...combined.values()].sort((a, b) => a.cmdId - b.cmdId || a.path.localeCompare(b.path));
 }
 
 /** Extract WebSocket command constants (`AUTHEN`, `SignalCommands`, `E2eeMap`, close codes). */
@@ -1315,7 +1432,11 @@ export function extractFromBundleSource(
   endpoints: ExtractedEndpoint[];
   wsCommands: WsCommandConstant[];
 } {
-  const rustRegistry = options.rustRegistry ?? { byPath: new Map(), all: [] };
+  const rustRegistry = options.rustRegistry ?? {
+    byPath: new Map(),
+    byId: new Map(),
+    all: [],
+  };
   const rustById = new Map(rustRegistry.all.map((c) => [c.id, c]));
   const bundleFile = options.bundleLabel ?? "<memory>";
   const includeResponseHints = options.includeResponseHints ?? true;
@@ -1326,11 +1447,17 @@ export function extractFromBundleSource(
 
   const byPath = new Map<string, ExtractedEndpoint>();
   const byCmdId = new Map<number, ExtractedEndpoint>();
+  const allRegistryEndpoints: ExtractedEndpoint[] = [];
 
   for (const entry of registryEntries) {
-    const rustByIdMatch = rustById.get(entry.cmdId);
-    const rustByPathMatch = rustRegistry.byPath.get(entry.path)?.[0];
-    const rustMatch = rustByIdMatch ?? rustByPathMatch;
+    const rustByPathMatch =
+      rustRegistry.byPath.get(entry.path)?.find((c) => c.id === entry.cmdId) ??
+      rustRegistry.byPath.get(entry.path)?.[0];
+    const rustByIdSpecs = rustRegistry.byId.get(entry.cmdId) ?? [];
+    const rustMatch =
+      entry.source === "registry-enum"
+        ? (rustByPathMatch ?? (rustByIdSpecs.length === 1 ? rustByIdSpecs[0] : undefined))
+        : (rustByIdSpecs[0] ?? rustByPathMatch);
 
     const endpoint: ExtractedEndpoint = {
       cmdId: entry.cmdId,
@@ -1344,7 +1471,11 @@ export function extractFromBundleSource(
       rustPath: rustMatch?.path,
       methods: [],
     };
-    byCmdId.set(entry.cmdId, endpoint);
+    allRegistryEndpoints.push(endpoint);
+
+    if (entry.source !== "registry-enum" && !byCmdId.has(entry.cmdId)) {
+      byCmdId.set(entry.cmdId, endpoint);
+    }
     if (!byPath.has(entry.path)) byPath.set(entry.path, endpoint);
   }
 
@@ -1414,7 +1545,9 @@ export function extractFromBundleSource(
     }
   }
 
-  const allEndpoints = [...new Set([...byCmdId.values(), ...byPath.values()])].sort((a, b) => {
+  const allEndpoints = [
+    ...new Set([...allRegistryEndpoints, ...byCmdId.values(), ...byPath.values()]),
+  ].sort((a, b) => {
     const idA = a.cmdId ?? Number.MAX_SAFE_INTEGER;
     const idB = b.cmdId ?? Number.MAX_SAFE_INTEGER;
     return idA - idB || a.path.localeCompare(b.path);
@@ -1477,42 +1610,67 @@ function computeRegistryDiff(
   endpoints: ExtractedEndpoint[],
   rustRegistry: RegistryIndex,
 ): RegistryDiff {
-  const bundleById = new Map<number, ExtractedEndpoint>();
+  const bundlePrimaryById = new Map<number, ExtractedEndpoint>();
+  const bundleEnumEntries: ExtractedEndpoint[] = [];
+
   for (const ep of endpoints) {
     if (ep.cmdId === null) continue;
-    const prev = bundleById.get(ep.cmdId);
+    if (ep.source === "registry-enum") {
+      bundleEnumEntries.push(ep);
+      continue;
+    }
+    const prev = bundlePrimaryById.get(ep.cmdId);
     if (!prev || (prev.source === "call-site" && ep.source !== "call-site")) {
-      bundleById.set(ep.cmdId, ep);
+      bundlePrimaryById.set(ep.cmdId, ep);
     }
   }
-  const rustById = new Map(rustRegistry.all.map((c) => [c.id, c]));
+
+  const bundleEntries: ExtractedEndpoint[] = [...bundlePrimaryById.values()];
+  const seenKeys = new Set(bundleEntries.map((ep) => `${ep.cmdId}:${normalizeApiPath(ep.path)}`));
+  for (const ep of bundleEnumEntries) {
+    const key = `${ep.cmdId}:${normalizeApiPath(ep.path)}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      bundleEntries.push(ep);
+    }
+  }
 
   const missingFromRust: RegistryDiff["missingFromRust"] = [];
   const pathMismatches: RegistryDiff["pathMismatches"] = [];
+  const matchedRustKeys = new Set<string>();
   let matchedCount = 0;
 
-  for (const [id, ep] of bundleById) {
-    const r = rustById.get(id);
-    if (!r) {
-      missingFromRust.push({ cmdId: id, domain: ep.domain, path: ep.path });
-    } else if (normalizeApiPath(r.path) !== normalizeApiPath(ep.path)) {
-      pathMismatches.push({ cmdId: id, bundlePath: ep.path, rustPath: r.path });
+  for (const ep of bundleEntries) {
+    if (ep.cmdId === null) continue;
+    const rustSpecs = rustRegistry.byId.get(ep.cmdId) ?? [];
+    if (rustSpecs.length === 0) {
+      missingFromRust.push({ cmdId: ep.cmdId, domain: ep.domain, path: ep.path });
+      continue;
+    }
+    const normEpPath = normalizeApiPath(ep.path);
+    const exact = rustSpecs.find((r) => normalizeApiPath(r.path) === normEpPath);
+    if (exact) {
+      matchedRustKeys.add(`${exact.id}:${normalizeApiPath(exact.path)}`);
       matchedCount += 1;
     } else {
+      const first = rustSpecs[0]!;
+      matchedRustKeys.add(`${first.id}:${normalizeApiPath(first.path)}`);
+      pathMismatches.push({ cmdId: ep.cmdId, bundlePath: ep.path, rustPath: first.path });
       matchedCount += 1;
     }
   }
 
   const onlyInRust: RegistryDiff["onlyInRust"] = [];
-  for (const [id, r] of rustById) {
-    if (!bundleById.has(id)) {
-      onlyInRust.push({ cmdId: id, domain: r.domain, path: r.path });
+  for (const r of rustRegistry.all) {
+    const key = `${r.id}:${normalizeApiPath(r.path)}`;
+    if (!matchedRustKeys.has(key)) {
+      onlyInRust.push({ cmdId: r.id, domain: r.domain, path: r.path });
     }
   }
 
   return {
-    rustTotal: rustById.size,
-    bundleTotal: bundleById.size,
+    rustTotal: rustRegistry.all.length,
+    bundleTotal: bundleEntries.length,
     matchedCount,
     missingFromRust: missingFromRust.sort((a, b) => a.cmdId - b.cmdId),
     onlyInRust: onlyInRust.sort((a, b) => a.cmdId - b.cmdId),
@@ -1626,7 +1784,12 @@ export function runExtract(options: RunExtractOptions): ExtractReport {
         mergedWs.set(`${ws.group}:${ws.name}:${ws.code}`, ws);
       }
       for (const ep of partial.endpoints) {
-        const key = ep.cmdId !== null ? `id:${ep.cmdId}` : `path:${ep.path}`;
+        const key =
+          ep.cmdId !== null
+            ? ep.source === "registry-enum"
+              ? `enum:${ep.cmdId}:${normalizeApiPath(ep.path)}`
+              : `id:${ep.cmdId}`
+            : `path:${ep.path}`;
         const existing = mergedEndpoints.get(key);
         if (!existing) {
           mergedEndpoints.set(key, ep);

@@ -359,4 +359,59 @@ describe("protocol-harness extract-bundle", () => {
     ]);
     expect(() => parseWasmExports(new Uint8Array([1, 2, 3, 4]))).toThrow(/Invalid WebAssembly/);
   });
+
+  test("extracts TS numeric enum registry modules and preserves colliding cmdIds", () => {
+    const enumBundle = `
+      "1LoH":function(e,t,n){
+        const i={};
+        let o=function(e){
+          return e[e.verify=12740]="verify",e[e.download_url=12743]="download_url",e[e.family_profile=12757]="family_profile",e
+        }({});
+        const l=(e,t)=>{Object(a.a)(i,r.a.CLOUD_API,e,t)};
+        var c,d;
+        l(o.verify,"/cloudmedia/queue/pc/verify"),
+        l(o.download_url,"/cloudmedia/downloadurls/pc/v1"),
+        c=o.family_profile,d="/zfamily/pc/family-profile/v1/family",Object(a.a)(i,r.a.CLOUD_FAMILY_API,c,d)
+      },
+      "authMod":function(e,t,n){
+        class AuthSvc {
+          static logOutV2(e){
+            const url=Y.default.authDomain+"/api/v2/login/logOut?"+this._getCommonParams();
+            return this._post(url,"params=x",null,12743);
+          }
+        }
+      }
+    `;
+    const rust = parseHttpTableSource(`
+      CommandSpec::new(12740, ApiDomain::CloudApi, "/cloudmedia/queue/pc/verify"),
+      CommandSpec::new(12743, ApiDomain::Auth, "/api/v2/login/logOut"),
+      CommandSpec::new(12757, ApiDomain::CloudFamilyApi, "/zfamily/pc/family-profile/v1/family"),
+      pub const COMMAND_COLLISIONS: &[CommandSpec] = &[CommandSpec::new(
+        12743,
+        ApiDomain::CloudApi,
+        "/cloudmedia/downloadurls/pc/v1",
+      )];
+    `);
+
+    const extracted = extractFromBundleSource(enumBundle, { rustRegistry: rust });
+    const verify = extracted.endpoints.find((e) => e.cmdId === 12740);
+    const dl = extracted.endpoints.find(
+      (e) => e.cmdId === 12743 && e.path === "/cloudmedia/downloadurls/pc/v1",
+    );
+    const logout = extracted.endpoints.find(
+      (e) => e.cmdId === 12743 && e.path === "/api/v2/login/logOut",
+    );
+    const family = extracted.endpoints.find((e) => e.cmdId === 12757);
+
+    expect(verify?.domain).toBe("CloudApi");
+    expect(verify?.rustRegistered).toBe(true);
+    expect(dl?.domain).toBe("CloudApi");
+    expect(dl?.source).toBe("registry-enum");
+    expect(dl?.rustRegistered).toBe(true);
+    expect(dl?.methods).toEqual([]);
+    expect(logout?.domain).toBe("Auth");
+    expect(logout?.methods.map((m) => m.name)).toEqual(["logOutV2"]);
+    expect(family?.domain).toBe("CloudFamilyApi");
+    expect(family?.rustRegistered).toBe(true);
+  });
 });

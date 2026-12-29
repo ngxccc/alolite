@@ -16,6 +16,7 @@ export interface RegisteredCommand {
 
 export interface RegistryIndex {
   byPath: Map<string, RegisteredCommand[]>;
+  byId: Map<number, RegisteredCommand[]>;
   all: RegisteredCommand[];
 }
 
@@ -43,6 +44,7 @@ export const DOMAIN_PRESETS: Record<string, readonly string[]> = {
     "MediaStoreSend2Me",
     "Sticker",
     "CloudApi",
+    "CloudFamilyApi",
   ],
   social: [
     "Friend",
@@ -73,6 +75,7 @@ export function normalizeApiPath(rawPath: string): string {
 
 export function parseHttpTableSource(source: string): RegistryIndex {
   const byPath = new Map<string, RegisteredCommand[]>();
+  const byId = new Map<number, RegisteredCommand[]>();
   const all: RegisteredCommand[] = [];
 
   for (const match of source.matchAll(COMMAND_SPEC_RE)) {
@@ -90,15 +93,22 @@ export function parseHttpTableSource(source: string): RegistryIndex {
     } else {
       byPath.set(path, [spec]);
     }
+
+    const existingById = byId.get(id);
+    if (existingById) {
+      existingById.push(spec);
+    } else {
+      byId.set(id, [spec]);
+    }
   }
 
-  return { byPath, all };
+  return { byPath, byId, all };
 }
 
 export function loadHttpRegistry(tablePath?: string): RegistryIndex {
   const resolved = tablePath ?? resolve(process.cwd(), DEFAULT_TABLE_REL);
   if (!existsSync(resolved)) {
-    return { byPath: new Map(), all: [] };
+    return { byPath: new Map(), byId: new Map(), all: [] };
   }
   return parseHttpTableSource(readFileSync(resolved, "utf8"));
 }
