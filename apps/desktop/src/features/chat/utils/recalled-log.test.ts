@@ -87,6 +87,10 @@ describe("recalled-log (#368)", () => {
     expect(
       resolveRecalledMediaUrl(makeMsg({ link_url: "https://cdn/article", link_thumb: null })),
     ).toBeNull();
+    expect(resolveRecalledMediaUrl(makeMsg({ link_thumb: "javascript:alert(1)" }))).toBeNull();
+    expect(
+      resolveRecalledMediaUrl(makeMsg({ link_url: "file:///etc/passwd.png", link_thumb: null })),
+    ).toBeNull();
     expect(resolveRecalledMediaUrl(makeMsg({ link_url: "   ", link_thumb: null }))).toBeNull();
   });
 });

@@ -63,8 +63,11 @@ export function RecalledMessagesDrawer({
   const clearEntries = (keys: readonly string[], scopeLabel: string) => {
     if (keys.length === 0) return;
     const next = mergeClearedKeys(dismissedKeys, keys);
+    if (!saveDismissedRecalledKeys(next)) {
+      showToast("Không thể lưu trạng thái xóa (có thể vượt dung lượng bộ nhớ cục bộ).", "error");
+      return;
+    }
     setDismissedKeys(next);
-    saveDismissedRecalledKeys(next);
     showToast(`Đã xóa ${keys.length} mục khỏi nhật ký thu hồi (${scopeLabel}).`, "success");
   };
 

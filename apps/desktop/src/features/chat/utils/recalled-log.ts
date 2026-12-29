@@ -13,13 +13,34 @@ export function recalledEntryKey(threadId: string, msg: ChatMessage, index: numb
 
 const IMAGE_URL_RE = /\.(png|jpe?g|webp|gif)(\?.*)?$/i;
 
+function isSafeRecalledMediaUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return Boolean(parsed.hostname);
+    }
+    if (parsed.protocol === "blob:") {
+      return true;
+    }
+    if (parsed.protocol === "asset:") {
+      return !url.includes("..") && parsed.hostname === "localhost";
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveRecalledMediaUrl(msg: ChatMessage): string | null {
-  if (typeof msg.link_thumb === "string" && msg.link_thumb.trim().length > 0) {
-    return msg.link_thumb.trim();
+  if (typeof msg.link_thumb === "string") {
+    const trimmed = msg.link_thumb.trim();
+    if (trimmed.length > 0 && isSafeRecalledMediaUrl(trimmed)) {
+      return trimmed;
+    }
   }
   if (typeof msg.link_url === "string") {
     const trimmed = msg.link_url.trim();
-    if (trimmed.length > 0 && IMAGE_URL_RE.test(trimmed)) {
+    if (trimmed.length > 0 && IMAGE_URL_RE.test(trimmed) && isSafeRecalledMediaUrl(trimmed)) {
       return trimmed;
     }
   }
@@ -80,13 +101,13 @@ export function loadDismissedRecalledKeys(): Set<string> {
   }
 }
 
-export function saveDismissedRecalledKeys(keys: ReadonlySet<string>): void {
+export function saveDismissedRecalledKeys(keys: ReadonlySet<string>): boolean {
   try {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify([...keys]));
-    }
+    if (typeof window === "undefined") return false;
+    window.localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify([...keys]));
+    return true;
   } catch {
-    // Ignore storage quota or sandbox errors; caller retains in-memory state.
+    return false;
   }
 }
 
