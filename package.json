@@ -13,6 +13,7 @@
     "version:check": "bun scripts/version.ts check",
     "test:scripts": "bun test scripts/",
     "lint:scripts": "oxlint scripts/",
+    "harness:decode": "bun scripts/protocol-harness/decode-capture.ts",
     "check:arch": "bun scripts/check-architecture.ts",
     "format": "bun run format:md && bun run format:scripts && bun run format:config",
     "format:check": "bun run format:md:check && bun run format:scripts:check && bun run format:config:check",
