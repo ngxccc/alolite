@@ -136,16 +136,25 @@ function parseCliArgs(argv: readonly string[]): {
   return { base: base.trim(), head: head.trim() || "HEAD", title, body };
 }
 
-function getChangedFiles(baseRef: string, headRef: string, cwd: string): string[] {
+export function getChangedFiles(baseRef: string, headRef: string, cwd: string): string[] {
   if (!baseRef) {
-    return [];
+    throw new Error("Missing required --base <ref> argument for feature E2E gate.");
   }
   const res = spawnSync(
     "git",
     ["diff", "--name-only", "--diff-filter=ACMR", "-z", baseRef, headRef],
     { encoding: "utf8", cwd },
   );
-  if (res.status !== 0 || !res.stdout) {
+  if (res.error) {
+    throw new Error(`Failed to execute git diff: ${res.error.message}`);
+  }
+  if (res.status !== 0) {
+    const stderr = (res.stderr ?? "").trim();
+    throw new Error(
+      `git diff failed while resolving changed files (${baseRef}..${headRef}, exit ${res.status ?? "unknown"})${stderr ? `: ${stderr}` : ""}`,
+    );
+  }
+  if (!res.stdout) {
     return [];
   }
   return res.stdout.split("\0").filter((entry) => entry.length > 0);
@@ -170,7 +179,14 @@ if (import.meta.main) {
 
   const { base, head, title, body } = parseCliArgs(rawArgs);
   const repoRoot = path.resolve(import.meta.dir, "..");
-  const changedFiles = getChangedFiles(base, head, repoRoot);
+  let changedFiles: string[];
+  try {
+    changedFiles = getChangedFiles(base, head, repoRoot);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`::error::${message}`);
+    process.exit(1);
+  }
   const result = evaluateFeatE2eGate({ prTitle: title, prBody: body, changedFiles });
 
   if (!result.applicable) {

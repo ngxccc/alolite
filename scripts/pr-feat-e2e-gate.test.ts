@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateFeatE2eGate } from "./pr-feat-e2e-gate.ts";
+import { evaluateFeatE2eGate, getChangedFiles } from "./pr-feat-e2e-gate.ts";
 
 describe("pr-feat-e2e-gate", () => {
   test("skips non-feat PRs cleanly", () => {
@@ -71,5 +71,12 @@ describe("pr-feat-e2e-gate", () => {
     });
     expect(validExempt.ok).toBe(true);
     expect(validExempt.exemptReason).toContain("WIP scaffolding");
+  });
+
+  test("fails closed when --base is missing or git diff fails", () => {
+    expect(() => getChangedFiles("", "HEAD", process.cwd())).toThrow(/Missing required --base/);
+    expect(() =>
+      getChangedFiles("0000000000000000000000000000000000000000", "HEAD", process.cwd()),
+    ).toThrow(/git diff failed/);
   });
 });
