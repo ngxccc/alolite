@@ -72,9 +72,12 @@ pub use limiter::{GainRamp, LookaheadLimiter, PcmGainLimiter, LIMITER_BLOCK_SAMP
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 pub use linux_audio::{LinuxAudioBackend, LinuxCapture, LinuxPlayback};
 pub use neteq::{NetEq, NetEqConfig, PopOutcome};
+pub use opus_codec::{
+    create_default_opus_decoder, NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend,
+    OpusEncoderBackend,
+};
 #[cfg(alolite_call_native)]
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
-pub use opus_codec::{NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend};
 #[cfg(target_os = "linux")]
 pub use pipewire_audio::{
     audio_backend_preference, is_pipewire_runtime_available, parse_audio_backend_preference,

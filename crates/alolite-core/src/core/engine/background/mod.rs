@@ -79,11 +79,11 @@ impl CoreEngine {
                 let signal = alolite_protocol::call::CallSignalWireData::from_value(item);
                 if signal.signal_code().is_some() {
                     self.handle_voip_signal(s_snap, signal).await;
-                } else if let Some(group_ev) = self.parse_group_call_ws_event(item) {
+                } else if let Some(group_ev) = self.handle_group_call_ws_value(item) {
                     alolite_common::logger::log_tag(
                         "call::group",
                         alolite_common::logger::LogLevel::Debug,
-                        &format!("received group call WS event: {group_ev:?}"),
+                        &format!("handled group call WS event: {group_ev:?}"),
                     );
                 }
             }

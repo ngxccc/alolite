@@ -1,11 +1,13 @@
 //! Group-call SFU RTP receive helper (`srtpNoSeq` + per-SSRC PCM mixer, Refs #366).
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use alolite_call_media::audio_mixer::PeerAudioMixer;
+use alolite_call_media::{create_default_opus_decoder, OpusDecoderBackend};
 use alolite_protocol::call::srtp::{extract_rtp_payload, SrtpContext};
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
@@ -113,6 +115,58 @@ async fn run_sfu_recv_loop_shared(
     Ok(())
 }
 
+/// Maximum number of concurrent per-SSRC Opus decoders held in one group call.
+const MAX_SSRC_DECODERS: usize = 32;
+/// Maximum PCM samples decoded from a single Opus packet (120 ms @ 16 kHz).
+const MAX_OPUS_FRAME_SAMPLES: usize = 1920;
+
+/// Maintains isolated per-SSRC Opus decoder instances for multi-peer SFU audio.
+pub struct SsrcOpusDecoderMap {
+    decoders: HashMap<u32, Box<dyn OpusDecoderBackend>>,
+    factory: Box<dyn FnMut() -> Box<dyn OpusDecoderBackend> + Send>,
+    pcm_buf: Vec<i16>,
+}
+
+impl Default for SsrcOpusDecoderMap {
+    fn default() -> Self {
+        Self::new(create_default_opus_decoder)
+    }
+}
+
+impl SsrcOpusDecoderMap {
+    pub fn new<F>(factory: F) -> Self
+    where
+        F: FnMut() -> Box<dyn OpusDecoderBackend> + Send + 'static,
+    {
+        Self {
+            decoders: HashMap::new(),
+            factory: Box::new(factory),
+            pcm_buf: vec![0_i16; MAX_OPUS_FRAME_SAMPLES],
+        }
+    }
+
+    pub fn decode_packet(&mut self, ssrc: u32, payload: &[u8]) -> Option<Vec<i16>> {
+        if payload.is_empty() {
+            return None;
+        }
+        if !self.decoders.contains_key(&ssrc) {
+            if self.decoders.len() >= MAX_SSRC_DECODERS {
+                return None;
+            }
+            let dec = (self.factory)();
+            self.decoders.insert(ssrc, dec);
+        }
+        let dec = self.decoders.get_mut(&ssrc)?;
+        let n = dec.decode(payload, &mut self.pcm_buf, false).ok()?;
+        (n > 0).then(|| self.pcm_buf[..n].to_vec())
+    }
+
+    #[must_use]
+    pub fn decoder_count(&self) -> usize {
+        self.decoders.len()
+    }
+}
+
 /// Decodes little-endian `S16LE` PCM payloads into `Vec<i16>`.
 pub fn decode_pcm16_le_payload(_ssrc: u32, payload: &[u8]) -> Option<Vec<i16>> {
     if payload.is_empty() || !payload.len().is_multiple_of(2) {
@@ -196,6 +250,15 @@ impl GroupSfuMediaRuntime {
             recv_task,
             mix_task,
         }
+    }
+
+    /// Starts the SFU media runtime with per-SSRC Opus decoding (native `libopus`
+    /// when available, falling back to `NullOpusDecoder`).
+    pub fn start_with_opus(socket: UdpSocket, sfu_addr: SocketAddr, srtp: SrtpContext) -> Self {
+        let mut decoders = SsrcOpusDecoderMap::default();
+        Self::start_with_decoder(socket, sfu_addr, srtp, move |ssrc, payload| {
+            decoders.decode_packet(ssrc, payload)
+        })
     }
 
     /// Starts the SFU media runtime with the default `S16LE` PCM payload decoder.

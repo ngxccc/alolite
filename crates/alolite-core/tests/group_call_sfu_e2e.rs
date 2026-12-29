@@ -329,3 +329,28 @@ async fn group_sfu_full_lifecycle_mixes_two_ssrcs_and_emits_core_events() {
             if phase == "idle" && participants.is_empty()
     ));
 }
+
+#[tokio::test]
+async fn group_sfu_ssrc_opus_decoder_map_isolates_peers_and_caps_decoders() {
+    use alolite_call_media::NullOpusDecoder;
+    use alolite_core::core::engine::call::group_sfu::SsrcOpusDecoderMap;
+
+    let mut map = SsrcOpusDecoderMap::new(|| Box::new(NullOpusDecoder));
+    assert!(map.decode_packet(101, &[]).is_none());
+
+    let pcm_a = map
+        .decode_packet(101, &[0x01, 0x02])
+        .expect("peer 101 decoded");
+    let pcm_b = map
+        .decode_packet(202, &[0x03, 0x04])
+        .expect("peer 202 decoded");
+    assert!(!pcm_a.is_empty());
+    assert!(!pcm_b.is_empty());
+    assert_eq!(map.decoder_count(), 2);
+
+    // Fill up to cap (32) and verify excess SSRCs are safely dropped.
+    for ssrc in 1000..1040 {
+        let _ignored = map.decode_packet(ssrc, &[0x01]);
+    }
+    assert_eq!(map.decoder_count(), 32);
+}

@@ -20,7 +20,7 @@ use alolite_protocol::session::Session;
 
 pub mod group_screen_share;
 pub mod group_session;
-mod group_sfu;
+pub mod group_sfu;
 mod media;
 mod signaling;
 #[cfg(test)]

@@ -761,6 +761,24 @@ export const ipc = {
     }),
   answerCall: (accept: boolean) => dispatchStrict({ type: "AnswerCall", payload: { accept } }),
   endCall: () => dispatchStrict({ type: "EndCall" }),
+  startGroupCall: (groupId: string, callId: number, memberIds: string[], isVideo = false) =>
+    dispatchStrict({
+      type: "StartGroupCall",
+      payload: {
+        group_id: groupId,
+        call_id: callId,
+        member_ids: memberIds,
+        is_video: isVideo,
+      },
+    }),
+  leaveGroupCall: (groupId: string, callId: number) =>
+    dispatchStrict({
+      type: "LeaveGroupCall",
+      payload: {
+        group_id: groupId,
+        call_id: callId,
+      },
+    }),
   setCallMuted: (muted: boolean) => dispatchStrict({ type: "SetCallMuted", payload: { muted } }),
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
   setCallCameraEnabled: (enabled: boolean) =>

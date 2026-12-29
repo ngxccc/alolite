@@ -693,7 +693,15 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	mic_id?: string | null,
 	auto_mic: boolean,
 	mic_pct: number,
-} } | { type: "StopCallMicTest" } | { type: "DeleteMessage"; payload: {
+} } | { type: "StopCallMicTest" } | { type: "StartGroupCall"; payload: {
+	group_id: string,
+	call_id: number,
+	member_ids: string[],
+	is_video: boolean,
+} } | { type: "LeaveGroupCall"; payload: {
+	group_id: string,
+	call_id: number,
+} } | { type: "DeleteMessage"; payload: {
 	to_id: string,
 	is_group: boolean,
 	msg: ChatMessage,
