@@ -107,6 +107,135 @@ struct PushStatusEnvelopeWireData {
     group_seens: Vec<Value>,
 }
 
+fn parse_dm_delivery_updates(
+    envelope: &PushStatusEnvelopeWireData,
+    self_uin: &str,
+    out: &mut Vec<IncomingDeliveryUpdate>,
+) {
+    for raw in &envelope.delivereds {
+        let item = DeliveredItemWireData::from_value(raw);
+        if item.group_id().is_some() {
+            continue;
+        }
+        let Some(msg_id) = item.resolved_msg_id() else {
+            continue;
+        };
+        let peer_delivered = DeliveredItemWireData::non_self_uids(&item.delivered_uids, self_uin);
+        let peer_seen = DeliveredItemWireData::non_self_uids(&item.seen_uids, self_uin);
+        let Some(thread_id) = peer_delivered
+            .first()
+            .or_else(|| peer_seen.first())
+            .cloned()
+        else {
+            continue;
+        };
+        let delivery = if val_i64(item.seen.as_ref()) == Some(1) || !peer_seen.is_empty() {
+            DeliveryState::Read
+        } else {
+            DeliveryState::Delivered
+        };
+        let seen_uids = if delivery == DeliveryState::Read {
+            if peer_seen.is_empty() {
+                vec![thread_id.clone()]
+            } else {
+                peer_seen
+            }
+        } else {
+            Vec::new()
+        };
+        out.push(IncomingDeliveryUpdate {
+            thread_id,
+            msg_id,
+            delivery,
+            seen_uids,
+            delivered_uids: peer_delivered,
+        });
+    }
+
+    for raw in &envelope.seens {
+        let item = UserSeenItemWireData::from_value(raw);
+        let Some(thread_id) = item.thread_id() else {
+            continue;
+        };
+        if !self_uin.is_empty() && thread_id == self_uin {
+            continue;
+        }
+        let Some(msg_id) = item.resolved_msg_id() else {
+            continue;
+        };
+        out.push(IncomingDeliveryUpdate {
+            seen_uids: vec![thread_id.clone()],
+            delivered_uids: Vec::new(),
+            thread_id,
+            msg_id,
+            delivery: DeliveryState::Read,
+        });
+    }
+}
+
+fn parse_group_delivery_updates(
+    envelope: &PushStatusEnvelopeWireData,
+    is_group_cmd: bool,
+    self_uin: &str,
+    out: &mut Vec<IncomingDeliveryUpdate>,
+) {
+    for raw in &envelope.delivereds {
+        let item = DeliveredItemWireData::from_value(raw);
+        let Some(gid) = (if is_group_cmd {
+            item.group_or_id_to()
+        } else {
+            item.group_id()
+        }) else {
+            continue;
+        };
+        let Some(msg_id) = item.resolved_msg_id() else {
+            continue;
+        };
+        let peer_delivered = DeliveredItemWireData::non_self_uids(&item.delivered_uids, self_uin);
+        let peer_seen = DeliveredItemWireData::non_self_uids(&item.seen_uids, self_uin);
+        if peer_delivered.is_empty() && peer_seen.is_empty() {
+            continue;
+        }
+        let delivery = if !peer_seen.is_empty() {
+            DeliveryState::Read
+        } else {
+            DeliveryState::Delivered
+        };
+        out.push(IncomingDeliveryUpdate {
+            thread_id: format!("g{}", strip_group_prefix(&gid)),
+            msg_id,
+            delivery,
+            seen_uids: if delivery == DeliveryState::Read {
+                peer_seen
+            } else {
+                Vec::new()
+            },
+            delivered_uids: peer_delivered,
+        });
+    }
+
+    for raw in &envelope.group_seens {
+        let item = GroupSeenItemWireData::from_value(raw);
+        let Some(gid) = item.group_id() else {
+            continue;
+        };
+        let Some(msg_id) = item.resolved_msg_id() else {
+            continue;
+        };
+        let peer_seen = DeliveredItemWireData::non_self_uids(&item.seen_uids, self_uin);
+        if peer_seen.is_empty() {
+            continue;
+        }
+        out.push(IncomingDeliveryUpdate {
+            thread_id: format!("g{}", strip_group_prefix(&gid)),
+            msg_id,
+            delivery: DeliveryState::Read,
+            seen_uids: peer_seen,
+            delivered_uids: Vec::new(),
+        });
+    }
+}
+
 pub fn parse_delivery_status_events(
     cmd: u16,
     data_node: &Value,
@@ -150,66 +279,7 @@ pub fn parse_delivery_status_events(
             | ws::GET_LAST_SEEN_CHAT_CONTAINER
             | ws::E2EE_DELIVER_SEEN_ONEONE
     ) {
-        for raw in &envelope.delivereds {
-            let item = DeliveredItemWireData::from_value(raw);
-            if item.group_id().is_some() {
-                continue;
-            }
-            let Some(msg_id) = item.resolved_msg_id() else {
-                continue;
-            };
-            let peer_delivered =
-                DeliveredItemWireData::non_self_uids(&item.delivered_uids, self_uin);
-            let peer_seen = DeliveredItemWireData::non_self_uids(&item.seen_uids, self_uin);
-            let Some(thread_id) = peer_delivered
-                .first()
-                .or_else(|| peer_seen.first())
-                .cloned()
-            else {
-                continue;
-            };
-            let delivery = if val_i64(item.seen.as_ref()) == Some(1) || !peer_seen.is_empty() {
-                DeliveryState::Read
-            } else {
-                DeliveryState::Delivered
-            };
-            let seen_uids = if delivery == DeliveryState::Read {
-                if peer_seen.is_empty() {
-                    vec![thread_id.clone()]
-                } else {
-                    peer_seen
-                }
-            } else {
-                Vec::new()
-            };
-            out.push(IncomingDeliveryUpdate {
-                thread_id,
-                msg_id,
-                delivery,
-                seen_uids,
-                delivered_uids: peer_delivered,
-            });
-        }
-
-        for raw in &envelope.seens {
-            let item = UserSeenItemWireData::from_value(raw);
-            let Some(thread_id) = item.thread_id() else {
-                continue;
-            };
-            if !self_uin.is_empty() && thread_id == self_uin {
-                continue;
-            }
-            let Some(msg_id) = item.resolved_msg_id() else {
-                continue;
-            };
-            out.push(IncomingDeliveryUpdate {
-                seen_uids: vec![thread_id.clone()],
-                delivered_uids: Vec::new(),
-                thread_id,
-                msg_id,
-                delivery: DeliveryState::Read,
-            });
-        }
+        parse_dm_delivery_updates(&envelope, self_uin, &mut out);
     }
 
     if is_group_cmd
@@ -219,62 +289,7 @@ pub fn parse_delivery_status_events(
             .iter()
             .any(|raw| DeliveredItemWireData::from_value(raw).group_id().is_some())
     {
-        for raw in &envelope.delivereds {
-            let item = DeliveredItemWireData::from_value(raw);
-            let Some(gid) = (if is_group_cmd {
-                item.group_or_id_to()
-            } else {
-                item.group_id()
-            }) else {
-                continue;
-            };
-            let Some(msg_id) = item.resolved_msg_id() else {
-                continue;
-            };
-            let peer_delivered =
-                DeliveredItemWireData::non_self_uids(&item.delivered_uids, self_uin);
-            let peer_seen = DeliveredItemWireData::non_self_uids(&item.seen_uids, self_uin);
-            if peer_delivered.is_empty() && peer_seen.is_empty() {
-                continue;
-            }
-            let delivery = if !peer_seen.is_empty() {
-                DeliveryState::Read
-            } else {
-                DeliveryState::Delivered
-            };
-            out.push(IncomingDeliveryUpdate {
-                thread_id: format!("g{}", strip_group_prefix(&gid)),
-                msg_id,
-                delivery,
-                seen_uids: if delivery == DeliveryState::Read {
-                    peer_seen
-                } else {
-                    Vec::new()
-                },
-                delivered_uids: peer_delivered,
-            });
-        }
-
-        for raw in &envelope.group_seens {
-            let item = GroupSeenItemWireData::from_value(raw);
-            let Some(gid) = item.group_id() else {
-                continue;
-            };
-            let Some(msg_id) = item.resolved_msg_id() else {
-                continue;
-            };
-            let peer_seen = DeliveredItemWireData::non_self_uids(&item.seen_uids, self_uin);
-            if peer_seen.is_empty() {
-                continue;
-            }
-            out.push(IncomingDeliveryUpdate {
-                thread_id: format!("g{}", strip_group_prefix(&gid)),
-                msg_id,
-                delivery: DeliveryState::Read,
-                seen_uids: peer_seen,
-                delivered_uids: Vec::new(),
-            });
-        }
+        parse_group_delivery_updates(&envelope, is_group_cmd, self_uin, &mut out);
     }
 
     out

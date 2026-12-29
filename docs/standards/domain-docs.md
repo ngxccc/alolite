@@ -64,10 +64,10 @@ Rules:
 - Include the evidence that justified the decision (capture date, server `error_code`, upstream observation).
 - Link the ADR from the issue and the PR (`docs/adr/0007-...`).
 
-## 6. Project and package naming conventions
+## 6. Package naming conventions
 
 See the Product and workspace naming section in `GLOSSARY.md` for canonical terms and avoided synonyms:
 
 - **Product display name.** `AloLite` (UI headers, window title, desktop entry name, notifications, documentation headers).
 - **Binaries.** `alolite-mcp` (headless MCP stdio server) and `alolite-desktop` (GUI desktop host).
-- **Crates and packages.** `alolite-core`, `alolite-desktop` (Rust workspace) and `alolite-desktop` (UI package `apps/desktop/package.json`).
+- **Workspace crates.** `alolite-core`, `alolite-desktop` (Rust workspace) and `alolite-desktop` (UI package `apps/desktop/package.json`).

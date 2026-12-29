@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
-import { getIpcClient } from "@/shared/api/ipc";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
+import { useUIStore } from "@/stores";
 import { Button } from "@/shared/ui/button";
 import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 
 export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
+  const showToast = useUIStore((s) => s.showToast);
   const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [autostartSaving, setAutostartSaving] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -24,11 +27,17 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
   }, []);
 
   const handleAutostartChange = (next: boolean) => {
+    if (autostartSaving) return;
+    setAutostartSaving(true);
     setAutostartEnabled(next);
     void getIpcClient()
       .setAutostartEnabled(next, true)
       .then((val) => setAutostartEnabled(Boolean(val)))
-      .catch(() => setAutostartEnabled(!next));
+      .catch((err) => {
+        setAutostartEnabled(!next);
+        showToast(`Không thể cập nhật khởi động cùng hệ thống: ${formatIpcError(err)}`, "error");
+      })
+      .finally(() => setAutostartSaving(false));
   };
 
   return (
@@ -80,6 +89,7 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
           label="Khởi động cùng hệ thống"
           desc="Tự động mở AloLite ở chế độ chạy nền khi đăng nhập vào máy tính."
           checked={autostartEnabled}
+          disabled={autostartSaving}
           onChange={handleAutostartChange}
         />
       </SettingCard>

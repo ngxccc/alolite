@@ -268,6 +268,12 @@ pub(super) fn create_video_decoder() -> Box<dyn crate::video::VideoDecoderBacken
     if let Ok(dec) = crate::video::MfH264Decoder::new() {
         return Box::new(dec);
     }
+    #[cfg(target_os = "linux")]
+    if crate::video::is_vaapi_h264_available() {
+        if let Ok(dec) = crate::video::VaapiH264Decoder::new() {
+            return Box::new(dec);
+        }
+    }
     #[cfg(alolite_call_native)]
     if crate::video::is_openh264_available() {
         if let Ok(dec) = crate::video::OpenH264Decoder::new() {
@@ -290,6 +296,17 @@ pub(super) fn create_video_encoder_with_size(
         crate::video::DEFAULT_VIDEO_FPS,
     ) {
         return Box::new(enc);
+    }
+    #[cfg(target_os = "linux")]
+    if crate::video::is_vaapi_h264_available() {
+        if let Ok(enc) = crate::video::VaapiH264Encoder::new(
+            width,
+            height,
+            bitrate_bps,
+            crate::video::DEFAULT_VIDEO_FPS,
+        ) {
+            return Box::new(enc);
+        }
     }
     #[cfg(alolite_call_native)]
     if crate::video::is_openh264_available() {
