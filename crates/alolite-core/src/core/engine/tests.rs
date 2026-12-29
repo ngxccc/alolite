@@ -334,7 +334,7 @@ async fn load_startup_session_and_bootstrap_snapshot_hydrate_session_and_threads
             ..Default::default()
         };
         save_threads_cache(&paths, "420042", &[thread]);
-        let db_path = alolite_storage::db_path_for_account(&paths, "420042");
+        let db_path = alolite_storage::db_path_for_account(&paths, "420042").unwrap();
         let mut store = MessageStore::open_with_keyring(
             &db_path,
             &alolite_common::keyring_store::MasterKeyStore::default(),
@@ -765,7 +765,11 @@ async fn export_diagnostic_report_collects_scrubbed_logs_and_excludes_secrets() 
         r#"{"zpw_sek":"DO_NOT_EXPORT_SESSION"}"#,
     )
     .unwrap();
-    std::fs::write(paths.account_history_db("100"), b"DO_NOT_EXPORT_HISTORY_DB").unwrap();
+    std::fs::write(
+        paths.account_history_db("100").unwrap(),
+        b"DO_NOT_EXPORT_HISTORY_DB",
+    )
+    .unwrap();
 
     let session = Session::new(paths.clone(), false, false).unwrap();
     let engine = CoreEngine::builder(session)
@@ -885,7 +889,7 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
                 ..Default::default()
             }],
         );
-        let db_path = alolite_storage::db_path_for_account(&paths, uin);
+        let db_path = alolite_storage::db_path_for_account(&paths, uin).unwrap();
         let mut store = MessageStore::open_with_keyring(
             &db_path,
             &alolite_common::keyring_store::MasterKeyStore::default(),
@@ -917,13 +921,12 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
     seed_account_data("1001", "thread_a", "Alice A", "m_a_1", "Hello A");
     seed_account_data("2002", "thread_b", "Bob B", "m_b_1", "Hello B");
 
-    // Decoy legacy globals holding Account A data must never leak into Account B.
+    // Decoy legacy global cache holding Account A data must never leak into Account B.
     std::fs::copy(
         paths.account_threads_cache_file("1001"),
         paths.threads_cache_file(),
     )
     .unwrap();
-    std::fs::copy(paths.account_history_db("1001"), paths.legacy_history_db()).unwrap();
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let sink = Arc::new(CollectSink(Arc::clone(&events)));
@@ -1007,7 +1010,7 @@ async fn switch_account_isolates_threads_db_cookies_and_drops_stale_ws_events() 
 
     // 4. Account A's own DB remains intact.
     let db_a = MessageStore::open_with_keyring(
-        paths.account_history_db("1001"),
+        paths.account_history_db("1001").unwrap(),
         &alolite_common::keyring_store::MasterKeyStore::default(),
     )
     .unwrap();
@@ -1426,12 +1429,6 @@ async fn logout_is_idempotent_and_preserves_saved_account_snapshot() {
         r#"{"login":{"uin":"1001","display_name":"Account A"}}"#,
     )
     .unwrap();
-    let legacy_db = paths.legacy_history_db();
-    let mut legacy_wal = legacy_db.as_os_str().to_os_string();
-    legacy_wal.push("-wal");
-    std::fs::write(&legacy_db, b"legacy").unwrap();
-    std::fs::write(&legacy_wal, b"wal").unwrap();
-
     let engine = CoreEngine::builder(session)
         .call_audio_mode(crate::core::CallAudioMode::Null)
         .persist_settings(false)
@@ -1450,8 +1447,6 @@ async fn logout_is_idempotent_and_preserves_saved_account_snapshot() {
     assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
     assert!(paths.account_session_file("1001").exists());
     assert!(!paths.session_file().exists());
-    assert!(!legacy_db.exists());
-    assert!(!std::path::Path::new(&legacy_wal).exists());
 
     engine.logout().await;
     assert!(paths.account_session_file("1001").exists());
@@ -1478,8 +1473,6 @@ async fn wipe_local_data_preserves_login_while_draining_tasks_and_resetting_poll
         send2me_id: String::new(),
     });
     std::fs::write(paths.session_file(), b"keep-session").unwrap();
-    let legacy_db = paths.legacy_history_db();
-    std::fs::write(&legacy_db, b"legacy").unwrap();
 
     let events = Arc::new(std::sync::Mutex::new(Vec::<CoreEvent>::new()));
     let sink: Arc<dyn CoreEventSink> = Arc::new(TestEventSink(Arc::clone(&events)));
@@ -1515,7 +1508,6 @@ async fn wipe_local_data_preserves_login_while_draining_tasks_and_resetting_poll
     assert!(engine.is_session_verified());
     assert!(engine.lock_session().has_live_credentials());
     assert!(paths.session_file().exists());
-    assert!(!legacy_db.exists());
     assert!(engine.known_threads_snapshot().is_empty());
     assert_eq!(
         engine
@@ -1924,7 +1916,7 @@ async fn bootstrap_snapshot_returns_under_one_second_when_profile_and_group_host
         ..Default::default()
     };
     save_threads_cache(&paths, "777001", &[thread]);
-    let db_path = alolite_storage::db_path_for_account(&paths, "777001");
+    let db_path = alolite_storage::db_path_for_account(&paths, "777001").unwrap();
     {
         let mut store = MessageStore::open_with_keyring(&db_path, &key_store).unwrap();
         store

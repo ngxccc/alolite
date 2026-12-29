@@ -370,7 +370,6 @@ fn zalo_history_candidates() -> Vec<PathBuf> {
         }
         if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
             let p = PathBuf::from(profile);
-            out.push(p.join(alolite_common::data_dir::LEGACY_HISTORY_DB_FILENAME));
             out.push(p.join(alolite_common::data_dir::THREADS_CACHE_FILENAME));
         }
         out
@@ -390,7 +389,6 @@ fn zalo_history_candidates() -> Vec<PathBuf> {
                 .join(".wine/drive_c/users")
                 .join(std::env::var("USER").unwrap_or_default())
                 .join("AppData/Roaming/Zalo"),
-            home_p.join(alolite_common::data_dir::LEGACY_HISTORY_DB_FILENAME),
             home_p.join(alolite_common::data_dir::THREADS_CACHE_FILENAME),
         ]
     }
