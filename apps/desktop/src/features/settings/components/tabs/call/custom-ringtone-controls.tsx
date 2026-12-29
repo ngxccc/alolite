@@ -24,6 +24,8 @@ interface CustomRingtoneControlsProps {
 export function CustomRingtoneControls({ enabled, volumePct }: CustomRingtoneControlsProps) {
   const showToast = useUIStore((s) => s.showToast);
   const [prefs, setPrefs] = useState(() => loadCustomRingtonePrefs());
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const [playingSlot, setPlayingSlot] = useState<"ringtone" | "ringback" | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const ringtoneInputRef = useRef<HTMLInputElement | null>(null);
@@ -42,6 +44,16 @@ export function CustomRingtoneControls({ enabled, volumePct }: CustomRingtoneCon
     setPlayingSlot(null);
   };
 
+  const persistPrefs = (next: typeof prefs): boolean => {
+    if (!saveCustomRingtonePrefs(next)) {
+      showToast("Không thể lưu tệp âm thanh (có thể vượt dung lượng bộ nhớ cục bộ).", "error");
+      return false;
+    }
+    prefsRef.current = next;
+    setPrefs(next);
+    return true;
+  };
+
   const handleSelectFile = (slot: "ringtone" | "ringback", file: File | undefined) => {
     if (!file) return;
     if (!isAllowedRingtoneFileName(file.name)) {
@@ -49,22 +61,22 @@ export function CustomRingtoneControls({ enabled, volumePct }: CustomRingtoneCon
       return;
     }
     if (file.size > MAX_CUSTOM_RINGTONE_BYTES) {
-      showToast("Tệp âm thanh quá lớn (tối đa 5 MB).", "error");
+      showToast("Tệp âm thanh quá lớn (tối đa 2 MB).", "error");
       return;
     }
     const reader = new FileReader();
     reader.addEventListener("load", () => {
       if (typeof reader.result === "string") {
-        const next = {
-          ...prefs,
+        const ok = persistPrefs({
+          ...prefsRef.current,
           [slot]: { fileName: file.name, dataUrl: reader.result },
-        };
-        setPrefs(next);
-        saveCustomRingtonePrefs(next);
-        showToast(
-          `Đã đặt ${slot === "ringtone" ? "nhạc chuông" : "nhạc chờ"}: ${file.name}`,
-          "success",
-        );
+        });
+        if (ok) {
+          showToast(
+            `Đã đặt ${slot === "ringtone" ? "nhạc chuông" : "nhạc chờ"}: ${file.name}`,
+            "success",
+          );
+        }
       }
     });
     reader.addEventListener("error", () => {
@@ -75,9 +87,7 @@ export function CustomRingtoneControls({ enabled, volumePct }: CustomRingtoneCon
 
   const handleReset = (slot: "ringtone" | "ringback") => {
     if (playingSlot === slot) stopPreview();
-    const next = { ...prefs, [slot]: null };
-    setPrefs(next);
-    saveCustomRingtonePrefs(next);
+    persistPrefs({ ...prefsRef.current, [slot]: null });
   };
 
   const handlePreview = (slot: "ringtone" | "ringback") => {

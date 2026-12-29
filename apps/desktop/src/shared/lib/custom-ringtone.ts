@@ -18,6 +18,7 @@ interface CustomRingtonePrefs {
 }
 
 const ALLOWED_EXT_SET = new Set<string>(ALLOWED_RINGTONE_EXTENSIONS);
+const SAFE_DATA_AUDIO_RE = /^data:audio\/(?:wav|x-wav|mpeg|mp3|ogg|flac|opus|webm);base64,/i;
 
 export function isAllowedRingtoneFileName(fileName: string): boolean {
   const trimmed = fileName.trim().toLowerCase();
@@ -27,14 +28,18 @@ export function isAllowedRingtoneFileName(fileName: string): boolean {
   return ALLOWED_EXT_SET.has(ext);
 }
 
+export function isSafeAudioDataUrl(dataUrl: unknown): dataUrl is string {
+  return typeof dataUrl === "string" && SAFE_DATA_AUDIO_RE.test(dataUrl.trim());
+}
+
 function sanitizeToneEntry(raw: unknown): CustomToneEntry | null {
   if (!raw || typeof raw !== "object") return null;
   const rec = raw as Record<string, unknown>;
-  if (typeof rec.fileName !== "string" || typeof rec.dataUrl !== "string") return null;
-  if (!isAllowedRingtoneFileName(rec.fileName) || !rec.dataUrl.startsWith("data:audio/")) {
+  if (typeof rec.fileName !== "string" || !isSafeAudioDataUrl(rec.dataUrl)) return null;
+  if (!isAllowedRingtoneFileName(rec.fileName)) {
     return null;
   }
-  return { fileName: rec.fileName, dataUrl: rec.dataUrl };
+  return { fileName: rec.fileName, dataUrl: rec.dataUrl.trim() };
 }
 
 export function loadCustomRingtonePrefs(): CustomRingtonePrefs {
@@ -55,13 +60,13 @@ export function loadCustomRingtonePrefs(): CustomRingtonePrefs {
   }
 }
 
-export function saveCustomRingtonePrefs(prefs: CustomRingtonePrefs): void {
+export function saveCustomRingtonePrefs(prefs: CustomRingtonePrefs): boolean {
   try {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(CUSTOM_RINGTONE_STORAGE_KEY, JSON.stringify(prefs));
-    }
+    if (typeof window === "undefined") return false;
+    window.localStorage.setItem(CUSTOM_RINGTONE_STORAGE_KEY, JSON.stringify(prefs));
+    return true;
   } catch {
-    // Ignore storage quota or sandbox errors; caller retains in-memory state.
+    return false;
   }
 }
 

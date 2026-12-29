@@ -19,10 +19,10 @@ use super::CallAudioMode;
 use crate::screen::{default_screen_capture_backend, NullScreenCapture, ScreenCaptureBackend};
 use crate::teardown;
 use crate::video::{
-    bitrate_for_resolution_fps, packetize_h264_frame, CameraBackend, EncodedVideoFrame, RtpPacer,
-    VideoAssembler, VideoEncoderBackend, VideoFrame, VideoFrameHub, VideoHubStats,
-    DEFAULT_VIDEO_FPS, DEFAULT_VIDEO_HEIGHT, DEFAULT_VIDEO_WIDTH, KEYFRAME_INTERVAL_FRAMES,
-    MAX_VIDEO_CHUNK, PLI_COOLDOWN_MS, VIDEO_DELTA_PT, VIDEO_KEY_PT,
+    bitrate_for_resolution_fps, downscale_i420, packetize_h264_frame, AdaptivePresetController,
+    CameraBackend, EncodedVideoFrame, RtpPacer, VideoAssembler, VideoEncoderBackend, VideoFrame,
+    VideoFrameHub, VideoHubStats, DEFAULT_VIDEO_FPS, DEFAULT_VIDEO_HEIGHT, DEFAULT_VIDEO_WIDTH,
+    KEYFRAME_INTERVAL_FRAMES, MAX_VIDEO_CHUNK, PLI_COOLDOWN_MS, VIDEO_DELTA_PT, VIDEO_KEY_PT,
 };
 use alolite_protocol::call::{P2pController, P2pOutbound, SrtpContext, SrtpKeyMaterial};
 
@@ -86,6 +86,22 @@ pub(super) struct VideoMediaSession {
     dec_job_tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
 }
 
+fn apply_adaptive_preset_frame(
+    frame: VideoFrame,
+    tier: crate::video::VideoQualityTier,
+) -> VideoFrame {
+    let (dst_w, dst_h) =
+        crate::video::fit_within_tier_even(frame.width, frame.height, tier.width, tier.height);
+    if dst_w == frame.width && dst_h == frame.height {
+        return frame;
+    }
+    frame
+        .to_i420()
+        .and_then(|i420| downscale_i420(&i420, dst_w, dst_h))
+        .map(VideoFrame::from_i420)
+        .unwrap_or(frame)
+}
+
 impl VideoMediaSession {
     pub(super) fn new(
         config: VideoSessionConfig,
@@ -120,6 +136,8 @@ impl VideoMediaSession {
                 let mut encoder: Option<Box<dyn VideoEncoderBackend>> = None;
                 let mut dims = (0u32, 0u32);
                 let mut bitrate = 0u32;
+                let mut preset_ctrl = AdaptivePresetController::new();
+                let mut enc_frame_idx: u64 = 0;
                 while !enc_stop.load(Ordering::Acquire) {
                     let Ok((frame, force_key, target_bps)) = enc_job_rx.recv() else {
                         break;
@@ -127,26 +145,57 @@ impl VideoMediaSession {
                     if enc_stop.load(Ordering::Acquire) {
                         break;
                     }
-                    if encoder.is_none() || dims != (frame.width, frame.height) {
+                    let frame_idx = enc_frame_idx;
+                    enc_frame_idx = enc_frame_idx.saturating_add(1);
+
+                    let is_sw_encoder = encoder
+                        .as_ref()
+                        .is_some_and(|e| !matches!(e.backend_name(), "mf-h264-hw" | "vaapi-h264"));
+                    if is_sw_encoder && preset_ctrl.should_skip_frame(frame_idx, DEFAULT_VIDEO_FPS)
+                    {
+                        continue;
+                    }
+
+                    let active_tier = preset_ctrl.current_tier();
+                    let adaptive_active = is_sw_encoder && preset_ctrl.tier_index() > 0;
+                    let effective_frame = if adaptive_active {
+                        apply_adaptive_preset_frame(frame, active_tier)
+                    } else {
+                        frame
+                    };
+                    let effective_bps = if adaptive_active {
+                        target_bps.min(active_tier.target_bitrate_bps)
+                    } else {
+                        target_bps
+                    };
+
+                    if encoder.is_none() || dims != (effective_frame.width, effective_frame.height)
+                    {
                         encoder = Some(create_video_encoder_with_size(
-                            frame.width,
-                            frame.height,
-                            target_bps,
+                            effective_frame.width,
+                            effective_frame.height,
+                            effective_bps,
                         ));
-                        dims = (frame.width, frame.height);
-                        bitrate = target_bps;
-                    } else if bitrate != target_bps {
+                        dims = (effective_frame.width, effective_frame.height);
+                        bitrate = effective_bps;
+                    } else if bitrate != effective_bps {
                         if let Some(enc) = encoder.as_mut() {
-                            enc.set_bitrate(target_bps);
+                            enc.set_bitrate(effective_bps);
                         }
-                        bitrate = target_bps;
+                        bitrate = effective_bps;
                     }
                     if let Some(enc) = encoder.as_mut() {
                         if force_key {
                             enc.force_keyframe();
                         }
-                        if let Ok(Some(encoded)) = enc.encode_frame(&frame) {
+                        let started = Instant::now();
+                        if let Ok(Some(encoded)) = enc.encode_frame(&effective_frame) {
                             let _ = enc_out_tx.try_send(encoded);
+                        }
+                        if !matches!(enc.backend_name(), "mf-h264-hw" | "vaapi-h264") {
+                            let elapsed_ms =
+                                u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                            let _ = preset_ctrl.observe_encode_duration_ms(elapsed_ms);
                         }
                     }
                 }

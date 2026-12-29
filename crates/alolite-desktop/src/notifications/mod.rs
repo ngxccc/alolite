@@ -11,7 +11,7 @@ use alolite_core::{AppSettings, CoreEvent};
 use alolite_protocol::messaging::Thread;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(not(target_os = "linux"))]
-use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 use tokio::sync::mpsc;
 
 use crate::deep_link::{DeepLinkAction, PendingDeepLinkState};
@@ -24,8 +24,27 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux::dispatch_linux_notification;
 const MAX_TRACKED_TARGETS: usize = 256;
-#[cfg(target_os = "linux")]
-const SOUND_COOLDOWN_MS: u64 = 1_500;
+const ACTION_MARK_READ: &str = "mark_read";
+const ACTION_MARK_READ_LABEL: &str = "Đánh dấu đã đọc";
+#[cfg(not(target_os = "linux"))]
+const MESSAGE_ACTION_TYPE_ID: &str = "alolite.message";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotificationActionRoute {
+    OpenTarget,
+    MarkRead,
+    AcceptCall,
+    DenyCall,
+}
+
+fn resolve_notification_action(action_id: Option<&str>) -> NotificationActionRoute {
+    match action_id {
+        Some("accept") => NotificationActionRoute::AcceptCall,
+        Some("deny") => NotificationActionRoute::DenyCall,
+        Some(ACTION_MARK_READ) => NotificationActionRoute::MarkRead,
+        _ => NotificationActionRoute::OpenTarget,
+    }
+}
 #[cfg(target_os = "linux")]
 const LINUX_DBUS_SHOW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(target_os = "linux")]
@@ -103,6 +122,21 @@ fn open_notification_target(app: &AppHandle, target: Option<NotificationActionTa
     }
 }
 
+async fn mark_notification_target_read(app: &AppHandle, target: Option<NotificationActionTarget>) {
+    let Some(target) = target else {
+        return;
+    };
+    if target.thread_id.is_empty() {
+        return;
+    }
+    if let Some(state) = app.try_state::<crate::commands::AppCoreState>() {
+        state
+            .engine
+            .mark_thread_unread(&target.thread_id, target.is_group, false)
+            .await;
+    }
+}
+
 pub struct NotificationController {
     app: AppHandle,
     // In-memory notification policy state; acquired independently and never held across OS IPC.
@@ -136,19 +170,49 @@ impl NotificationController {
 
         #[cfg(not(target_os = "linux"))]
         {
+            let mark_read_action =
+                Action::builder(ACTION_MARK_READ, ACTION_MARK_READ_LABEL).build();
+            let message_action_type = ActionType::builder(MESSAGE_ACTION_TYPE_ID)
+                .actions(vec![mark_read_action])
+                .build();
+            if let Err(err) = app
+                .notification()
+                .register_action_types(vec![message_action_type])
+            {
+                logger::log_tag(
+                    "notifications",
+                    logger::LogLevel::Warn,
+                    &format!("failed to register notification action types: {err}"),
+                );
+            }
+
             let targets_for_action = Arc::clone(&targets);
             let app_for_action = app.clone();
 
             if let Err(err) = app.notification().on_action(move |performed| {
+                let route = resolve_notification_action(Some(performed.action_id()));
                 let target = performed.notification().and_then(|notif| {
                     let from_map = targets_for_action
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove_id(notif.id());
-                    from_map.or_else(|| target_from_extra(notif.extra()))
+                    match route {
+                        NotificationActionRoute::MarkRead => from_map,
+                        _ => from_map.or_else(|| target_from_extra(notif.extra())),
+                    }
                 });
 
-                open_notification_target(&app_for_action, target);
+                match route {
+                    NotificationActionRoute::MarkRead => {
+                        let app_for_task = app_for_action.clone();
+                        tauri::async_runtime::spawn(async move {
+                            mark_notification_target_read(&app_for_task, target).await;
+                        });
+                    }
+                    _ => {
+                        open_notification_target(&app_for_action, target);
+                    }
+                }
             }) {
                 logger::log_tag(
                     "notifications",
@@ -553,6 +617,12 @@ async fn dispatch_non_linux_notification(
             .extra("thread_id", &note.target.thread_id)
             .extra("is_group", note.target.is_group);
 
+        let builder = if note.kind == crate::state::notifications::NotificationKind::Message {
+            builder.action_type_id(MESSAGE_ACTION_TYPE_ID)
+        } else {
+            builder
+        };
+
         let builder = if let Some(path) = icon_path.as_deref() {
             builder.icon(path.to_string_lossy().as_ref())
         } else {
@@ -609,4 +679,69 @@ fn target_from_extra(
         thread_id,
         is_group,
     })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "unit test assertions"
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_notification_action_routes_message_and_call_actions() {
+        assert_eq!(
+            resolve_notification_action(Some(ACTION_MARK_READ)),
+            NotificationActionRoute::MarkRead
+        );
+        assert_eq!(
+            resolve_notification_action(Some("accept")),
+            NotificationActionRoute::AcceptCall
+        );
+        assert_eq!(
+            resolve_notification_action(Some("deny")),
+            NotificationActionRoute::DenyCall
+        );
+        assert_eq!(
+            resolve_notification_action(Some("default")),
+            NotificationActionRoute::OpenTarget
+        );
+        assert_eq!(
+            resolve_notification_action(None),
+            NotificationActionRoute::OpenTarget
+        );
+        assert_eq!(
+            resolve_notification_action(Some("unknown_action")),
+            NotificationActionRoute::OpenTarget
+        );
+    }
+
+    #[test]
+    fn active_targets_dismissal_and_logout_make_actions_noop() {
+        let mut targets = ActiveTargets::default();
+        let target = NotificationActionTarget {
+            thread_id: "t_1".to_string(),
+            is_group: false,
+        };
+        targets.insert(1, target.clone());
+        targets.insert(2, target.clone());
+        targets.insert(
+            3,
+            NotificationActionTarget {
+                thread_id: "g_2".to_string(),
+                is_group: true,
+            },
+        );
+
+        let removed = targets.take_thread_ids("t_1");
+        assert_eq!(removed, vec![1, 2]);
+        assert_eq!(targets.remove_id(1), None);
+        assert_eq!(targets.remove_id(2), None);
+        assert!(targets.contains_id(3));
+
+        targets.clear();
+        assert_eq!(targets.remove_id(3), None);
+    }
 }

@@ -65,7 +65,7 @@ jobs:
           fi
 
   repo-checks:
-    name: Repo Guardrails & Scripts
+    name: Repo Guardrails
     needs: changes
     if: needs.changes.outputs.repo_checks == 'true'
     runs-on: ubuntu-24.04
@@ -87,6 +87,9 @@ jobs:
       - name: Check Architecture Guardrails
         if: needs.changes.outputs.arch_check == 'true'
         run: bun run check:arch
+
+      - name: Docs Lint
+        uses: ngxccc/engineered-skills/.github/actions/docs-lint@fe5ba6742a308901472528ce27ded9ef2b322d9c # main
 
       - name: Check PR File Size Notices
         if: github.event_name == 'pull_request' && needs.changes.outputs.arch_check == 'true'
@@ -111,7 +114,7 @@ jobs:
         run: bun run format:check
 
   core-mcp:
-    name: Rust Core & MCP
+    name: Rust Core MCP
     needs: changes
     if: needs.changes.outputs.core_mcp == 'true'
     runs-on: ubuntu-24.04
@@ -138,7 +141,7 @@ jobs:
           cargo clippy -p alolite-core --features typegen --test ipc_types_sync -- -D warnings
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
         with:
           tool: nextest
 
@@ -164,7 +167,7 @@ jobs:
       - name: Install Dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check & Build Frontend
+      - name: Verify Frontend Build
         working-directory: apps/desktop
         run: |
           bun run check
@@ -199,7 +202,7 @@ jobs:
         with:
           from-artifact: "false"
 
-      - name: Setup Rust & GUI Dependencies
+      - name: Setup Rust GUI Dependencies
         uses: ./.github/actions/setup-rust
         with:
           cache-targets: "true"
@@ -208,7 +211,7 @@ jobs:
           gui-dependencies: "true"
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
         with:
           tool: nextest
 
@@ -248,7 +251,7 @@ jobs:
           gui-dependencies: "false"
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
         with:
           tool: nextest
 

@@ -429,7 +429,7 @@ fn extract_sticker_info(v: &Value) -> Option<(u64, u64, u32)> {
 fn extract_reactions(it: &Value) -> Vec<String> {
     let summaries = crate::messaging::reactions::parse_reactions(it);
     if !summaries.is_empty() {
-        return crate::messaging::reactions::legacy_emojis(&summaries);
+        return crate::messaging::reactions::active_emojis(&summaries);
     }
     let mut res = Vec::new();
     let root = it.get("reacts").unwrap_or(it);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { isAllowedRingtoneFileName } from "./custom-ringtone";
+import { isAllowedRingtoneFileName, isSafeAudioDataUrl } from "./custom-ringtone";
 
 describe("custom-ringtone (#338)", () => {
   it("accepts wav, mp3, ogg, flac, and opus extensions case-insensitively", () => {
@@ -16,5 +16,14 @@ describe("custom-ringtone (#338)", () => {
     expect(isAllowedRingtoneFileName("malware.exe")).toBe(false);
     expect(isAllowedRingtoneFileName("noext")).toBe(false);
     expect(isAllowedRingtoneFileName("")).toBe(false);
+  });
+
+  it("accepts only allowlisted base64 audio data URLs", () => {
+    expect(isSafeAudioDataUrl("data:audio/wav;base64,UklGRg==")).toBe(true);
+    expect(isSafeAudioDataUrl("data:audio/mpeg;base64,//uQ")).toBe(true);
+    expect(isSafeAudioDataUrl("data:audio/ogg;base64,T2dn")).toBe(true);
+    expect(isSafeAudioDataUrl("data:text/html;base64,PHNjcmlwdD4=")).toBe(false);
+    expect(isSafeAudioDataUrl("data:audio/svg+xml;base64,abc")).toBe(false);
+    expect(isSafeAudioDataUrl("javascript:alert(1)")).toBe(false);
   });
 });
