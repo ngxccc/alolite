@@ -265,6 +265,9 @@ fn build_tauri_app(
             commands::get_screenshot_shortcut_info,
             commands::extract_text_from_image,
             commands::cancel_ocr_extraction,
+            commands::get_storage_usage,
+            commands::clear_storage_cache,
+            commands::export_chat_history,
         ])
         .build(tauri::generate_context!())
         .map_err(|e| anyhow::anyhow!("Không thể khởi chạy AloLite Tauri: {e}"))
