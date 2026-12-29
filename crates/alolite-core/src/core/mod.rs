@@ -5,8 +5,10 @@ pub mod ipc;
 pub mod settings;
 pub mod stickers;
 pub mod translate_policy;
+pub mod voice;
 
 pub use alolite_call_media::engine::CallAudioMode;
+pub use alolite_storage::usage::StorageUsageBreakdown;
 pub use autoreply::{
     load_autoreply_rules, match_autoreply_rule, save_autoreply_rules, AutoReplyRule,
     AutoReplyRuleSet,

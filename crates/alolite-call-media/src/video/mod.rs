@@ -1,6 +1,7 @@
 //! Clean-room ZRTC H.264/RTP video pipeline, OpenH264 codec FFI, and camera capture.
 use anyhow::{bail, Result};
 
+pub mod adaptive_preset;
 pub mod assembler;
 pub mod constants;
 pub mod h264;
@@ -13,7 +14,14 @@ pub mod pacer;
 pub mod types;
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 mod v4l2_camera;
+#[cfg(target_os = "linux")]
+pub mod vaapi_h264;
+#[cfg(target_os = "linux")]
+pub mod vaapi_probe;
 
+pub use adaptive_preset::{
+    downscale_i420, fit_within_tier_even, AdaptivePresetController, SOFTWARE_VIDEO_PRESETS,
+};
 pub use assembler::VideoAssembler;
 #[cfg(test)]
 use assembler::MAX_PARTS_PER_FRAME;
@@ -30,6 +38,8 @@ pub use pacer::RtpPacer;
 pub use types::*;
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 pub use v4l2_camera::V4l2FfmpegCamera;
+#[cfg(target_os = "linux")]
+pub use vaapi_h264::{is_vaapi_h264_available, VaapiH264Decoder, VaapiH264Encoder};
 
 /// Computes `B_target = clamp(B_est * (1 - headroom), B_min, B_max)` in bps.
 #[must_use]

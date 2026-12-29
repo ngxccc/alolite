@@ -62,6 +62,7 @@ export async function startViteTestServer(port = 4179): Promise<ViteTestServer> 
       "--port",
       String(port),
       "--strictPort",
+      "--bypass-lock",
     ],
     {
       cwd: DESKTOP_ROOT,

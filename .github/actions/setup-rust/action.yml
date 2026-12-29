@@ -170,7 +170,7 @@ runs:
           $binDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         }
 
-    - name: Ensure mold and clang linker
+    - name: Ensure mold linker with clang
       if: runner.os == 'Linux'
       shell: bash
       run: |
@@ -179,7 +179,7 @@ runs:
           sudo apt-get install -y --no-install-recommends mold clang
         fi
 
-    - name: Install Linux GUI & call audio build dependencies
+    - name: Install Linux GUI build dependencies
       if: runner.os == 'Linux' && inputs.gui-dependencies == 'true'
       shell: bash
       run: |
@@ -197,6 +197,9 @@ runs:
         fi
         if ! pkg-config --exists libpulse-simple; then
           missing_pkgs+=(libpulse-dev)
+        fi
+        if ! pkg-config --exists libpipewire-0.3; then
+          missing_pkgs+=(libpipewire-0.3-dev libclang-dev)
         fi
         if ! pkg-config --exists openh264; then
           missing_pkgs+=(libopenh264-dev)

@@ -894,11 +894,10 @@ mod pulse {
 pub use pulse::{PulseAudioBackend, PulseCapture, PulsePlayback};
 
 #[cfg(all(alolite_call_native, target_os = "linux"))]
-pub type NativeAudioBackend = PulseAudioBackend;
-#[cfg(all(alolite_call_native, target_os = "linux"))]
-pub type NativeCapture = PulseCapture;
-#[cfg(all(alolite_call_native, target_os = "linux"))]
-pub type NativePlayback = PulsePlayback;
+pub use crate::linux_audio::{
+    LinuxAudioBackend as NativeAudioBackend, LinuxCapture as NativeCapture,
+    LinuxPlayback as NativePlayback,
+};
 
 #[cfg(all(alolite_call_native, target_os = "windows"))]
 pub use super::winmm_audio::{

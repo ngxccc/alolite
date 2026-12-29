@@ -425,3 +425,81 @@ pub fn cancel_ocr_extraction(state: State<'_, OcrState>) -> Result<(), CoreError
     state.cancel_active();
     Ok(())
 }
+
+#[tauri::command]
+pub async fn get_autostart_enabled() -> Result<bool, CoreErrorDto> {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(path) = crate::autostart::autostart_desktop_path() else {
+            return Ok(false);
+        };
+        Ok(crate::autostart::is_enabled_at(&path).await)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub async fn set_autostart_enabled(
+    enabled: bool,
+    start_hidden: bool,
+) -> Result<bool, CoreErrorDto> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = crate::autostart::autostart_desktop_path()
+            .ok_or_else(|| CoreErrorDto::internal("Could not resolve XDG autostart path"))?;
+        let exec_path = std::env::current_exe()
+            .map_err(|err| CoreErrorDto::internal(format!("current_exe: {err}")))?;
+        crate::autostart::set_enabled_at(path, enabled, exec_path, start_hidden)
+            .await
+            .map_err(CoreErrorDto::from_error)?;
+        Ok(enabled)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (enabled, start_hidden);
+        Err(CoreErrorDto::internal(
+            "Autostart toggle is currently supported on Linux only",
+        ))
+    }
+}
+
+#[tauri::command]
+pub async fn get_storage_usage(
+    state: State<'_, AppCoreState>,
+) -> Result<alolite_core::StorageUsageBreakdown, CoreErrorDto> {
+    state
+        .engine
+        .get_storage_usage()
+        .await
+        .map_err(CoreErrorDto::from_error)
+}
+
+#[tauri::command]
+pub async fn clear_storage_cache(state: State<'_, AppCoreState>) -> Result<u64, CoreErrorDto> {
+    state
+        .engine
+        .clear_storage_cache()
+        .await
+        .map_err(CoreErrorDto::from_error)
+}
+
+#[tauri::command]
+pub async fn export_chat_history(
+    state: State<'_, AppCoreState>,
+    thread_id: Option<String>,
+    format: String,
+    dest_path: String,
+) -> Result<usize, CoreErrorDto> {
+    state
+        .engine
+        .export_chat_history(
+            thread_id.as_deref(),
+            &format,
+            std::path::Path::new(dest_path.trim()),
+        )
+        .await
+        .map_err(CoreErrorDto::from_error)
+}

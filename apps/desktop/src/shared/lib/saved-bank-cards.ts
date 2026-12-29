@@ -1,10 +1,6 @@
 import type { BankCardPayload } from "@/shared/types/ipc.generated";
 
-import {
-  BANK_ACCOUNT_RE,
-  LEGACY_SAVED_BANK_CARDS_KEY,
-  SAVED_BANK_CARDS_KEY_PREFIX,
-} from "./saved-bank-cards.constants";
+import { BANK_ACCOUNT_RE, SAVED_BANK_CARDS_KEY_PREFIX } from "./saved-bank-cards.constants";
 
 function getStorage(): Storage | null {
   if (typeof localStorage === "undefined") return null;
@@ -21,18 +17,7 @@ export function savedBankCardsKey(uin: string | null | undefined): string | null
   return `${SAVED_BANK_CARDS_KEY_PREFIX}${cleanUin}`;
 }
 
-export function removeLegacySavedBankCards(): void {
-  const storage = getStorage();
-  if (!storage) return;
-  try {
-    storage.removeItem(LEGACY_SAVED_BANK_CARDS_KEY);
-  } catch {
-    // Ignore storage access errors in restricted webview contexts.
-  }
-}
-
 export function loadSavedBankCards(uin: string | null | undefined): BankCardPayload[] {
-  removeLegacySavedBankCards();
   const key = savedBankCardsKey(uin);
   if (!key) return [];
   const storage = getStorage();
@@ -77,7 +62,6 @@ export function saveSavedBankCards(
   uin: string | null | undefined,
   cards: readonly BankCardPayload[],
 ): void {
-  removeLegacySavedBankCards();
   const key = savedBankCardsKey(uin);
   if (!key) return;
   const storage = getStorage();
@@ -91,14 +75,13 @@ export function saveSavedBankCards(
 
 /**
  * Clears saved bank cards from localStorage.
- * Always removes the legacy unscoped v1 key. When `uin` is provided, removes only that account's
- * v2 key; when omitted, removes all `alolite.saved_bank_cards.v2.*` entries.
+ * When `uin` is provided, removes only that account's v2 key; when omitted, removes all
+ * `alolite.saved_bank_cards.v2.*` entries.
  */
 export function clearSavedBankCards(uin?: string | null): void {
   const storage = getStorage();
   if (!storage) return;
   try {
-    storage.removeItem(LEGACY_SAVED_BANK_CARDS_KEY);
     const scopedKey = savedBankCardsKey(uin);
     if (scopedKey) {
       storage.removeItem(scopedKey);

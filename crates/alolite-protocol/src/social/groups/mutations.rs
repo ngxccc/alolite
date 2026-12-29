@@ -85,7 +85,7 @@ pub async fn create_group(
     })
 }
 
-fn check_group_api_error(dec: &Value, default_msg: &str) -> Result<()> {
+pub(super) fn check_group_api_error(dec: &Value, default_msg: &str) -> Result<()> {
     let env = crate::wire::ErrorEnvelopeWireData::parse(dec);
     if env.code_opt().unwrap_or(0) != 0 {
         let code = env.code_opt().unwrap_or(-1);

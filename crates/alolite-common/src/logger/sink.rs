@@ -400,12 +400,8 @@ pub(super) static APP_LOG_ENABLED: AtomicBool = AtomicBool::new(false);
 pub(super) static DUMP_RAW_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub fn parse_http_dump_flags(args: &[String]) -> (bool, bool) {
-    let dump_http = args
-        .iter()
-        .any(|a| a == "-d" || a == "--dump" || a == "--dump-http");
-    let dump_http_raw = args
-        .iter()
-        .any(|a| a == "--dump-raw" || a == "--dump-http-raw");
+    let dump_http = args.iter().any(|a| a == "--dump-http");
+    let dump_http_raw = args.iter().any(|a| a == "--dump-http-raw");
     (dump_http, dump_http_raw)
 }
 

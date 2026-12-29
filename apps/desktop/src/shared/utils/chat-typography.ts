@@ -94,13 +94,16 @@ export function loadChatTypographyPrefs(): ChatTypographyPrefs {
   }
 }
 
-export function saveChatTypographyPrefs(prefs: ChatTypographyPrefs): void {
+export function saveChatTypographyPrefs(prefs: ChatTypographyPrefs): boolean {
+  let saved = false;
   try {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(CHAT_TYPOGRAPHY_STORAGE_KEY, JSON.stringify(prefs));
+      saved = true;
     }
   } catch {
-    // Ignore storage quota or sandbox errors; caller retains in-memory state.
+    saved = false;
   }
   applyChatTypographyCssVars(prefs);
+  return saved;
 }
