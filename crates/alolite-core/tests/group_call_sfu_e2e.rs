@@ -278,6 +278,31 @@ async fn group_sfu_full_lifecycle_mixes_two_ssrcs_and_emits_core_events() {
     let decrypted = srtp.unprotect_rtp_no_seq(&recv_buf[..n]).unwrap();
     assert_eq!(decrypted, outbound_plain);
 
+    // 5b. Stale WS events from another call/group must not mutate or kill the active call.
+    assert!(mgr
+        .handle_group_call_ws_value(&json!({
+            "act": "join",
+            "data": {
+                "groupId": "g-other",
+                "callId": 9999,
+                "userId": "u-stale"
+            }
+        }))
+        .is_some());
+    assert_eq!(mgr.group_call_snapshot().participants.len(), 3);
+    assert!(mgr
+        .handle_group_call_ws_value(&json!({
+            "act": "endcall",
+            "data": {
+                "groupId": "g-sfu-42",
+                "callId": 9999
+            }
+        }))
+        .is_some());
+    assert_eq!(mgr.group_call_snapshot().phase, "joined");
+    assert_eq!(mgr.group_call_snapshot().participants.len(), 3);
+    assert!(mgr.drain_group_sfu_mixed_pcm(&mut mixed));
+
     // 6. Leave group call (12438) and verify state resets + idle event emitted.
     mgr.leave_group_call("g-sfu-42", 4200)
         .await

@@ -289,6 +289,36 @@ pub enum GroupCallEffect {
     StateChanged(GroupCallState),
 }
 
+fn extract_user_id(data: &Value) -> Option<String> {
+    data.get("userId")
+        .or_else(|| data.get("uid"))
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_u64().map(|n| n.to_string()))
+        })
+}
+
+fn extract_muted(data: &Value) -> bool {
+    data.get("muted")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            data.get("audiostate")
+                .and_then(Value::as_i64)
+                .is_some_and(|v| v == 0)
+        })
+}
+
+fn extract_video_enabled(data: &Value) -> bool {
+    data.get("videoEnabled")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            data.get("videostate")
+                .and_then(Value::as_i64)
+                .is_some_and(|v| v != 0)
+        })
+}
+
 impl GroupCallEvent {
     /// Parses a normalized group call event from a WS/poll JSON payload (WIP).
     pub fn from_ws_value(value: &Value) -> Option<Self> {
@@ -340,54 +370,24 @@ impl GroupCallEvent {
                 })
             }
             "join" | "adduser" => {
-                let user_id = data
-                    .get("userId")
-                    .or_else(|| data.get("uid"))
-                    .and_then(|v| {
-                        v.as_str()
-                            .map(str::to_string)
-                            .or_else(|| v.as_u64().map(|n| n.to_string()))
-                    })?;
+                let user_id = extract_user_id(data)?;
                 let display_name = data
                     .get("displayName")
                     .or_else(|| data.get("name"))
                     .and_then(Value::as_str)
                     .filter(|s| !s.trim().is_empty())
                     .map(str::to_string);
-                let muted = data
-                    .get("muted")
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| {
-                        data.get("audiostate")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|v| v == 0)
-                    });
-                let video_enabled = data
-                    .get("videoEnabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| {
-                        data.get("videostate")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|v| v != 0)
-                    });
                 Some(Self::ParticipantJoined {
                     group_id: group_id?,
                     call_id: call_id?,
                     user_id,
                     display_name,
-                    muted,
-                    video_enabled,
+                    muted: extract_muted(data),
+                    video_enabled: extract_video_enabled(data),
                 })
             }
             "leave" | "removeuser" => {
-                let user_id = data
-                    .get("userId")
-                    .or_else(|| data.get("uid"))
-                    .and_then(|v| {
-                        v.as_str()
-                            .map(str::to_string)
-                            .or_else(|| v.as_u64().map(|n| n.to_string()))
-                    })?;
+                let user_id = extract_user_id(data)?;
                 Some(Self::ParticipantLeft {
                     group_id: group_id?,
                     call_id: call_id?,
@@ -395,36 +395,13 @@ impl GroupCallEvent {
                 })
             }
             "state" | "notify" => {
-                let user_id = data
-                    .get("userId")
-                    .or_else(|| data.get("uid"))
-                    .and_then(|v| {
-                        v.as_str()
-                            .map(str::to_string)
-                            .or_else(|| v.as_u64().map(|n| n.to_string()))
-                    })?;
-                let muted = data
-                    .get("muted")
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| {
-                        data.get("audiostate")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|v| v == 0)
-                    });
-                let video_enabled = data
-                    .get("videoEnabled")
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| {
-                        data.get("videostate")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|v| v != 0)
-                    });
+                let user_id = extract_user_id(data)?;
                 Some(Self::ParticipantStateChanged {
                     group_id: group_id?,
                     call_id: call_id?,
                     user_id,
-                    muted,
-                    video_enabled,
+                    muted: extract_muted(data),
+                    video_enabled: extract_video_enabled(data),
                 })
             }
             "endcall" | "cancel" | "finish" => Some(Self::Leave { call_id }),

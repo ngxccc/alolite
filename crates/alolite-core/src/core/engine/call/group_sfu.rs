@@ -233,11 +233,18 @@ impl GroupSfuMediaRuntime {
         self.frames_mixed.load(Ordering::Relaxed)
     }
 
-    /// Signals shutdown and aborts background SFU tasks.
-    pub fn stop(self) {
+    /// Signals shutdown and aborts background SFU tasks immediately, even when
+    /// callers still hold cloned `Arc<GroupSfuMediaRuntime>` handles.
+    pub fn shutdown(&self) {
         let _ignored = self.shutdown_tx.send(true);
         self.recv_task.abort();
         self.mix_task.abort();
+    }
+}
+
+impl Drop for GroupSfuMediaRuntime {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

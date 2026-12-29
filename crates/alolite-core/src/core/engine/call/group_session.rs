@@ -74,11 +74,18 @@ impl GroupCallRuntimeState {
         self.participants.retain(|p| p.id != user_id);
     }
 
+    fn matches_active_call(&self, group_id: &str, call_id: u32) -> bool {
+        if self.session.state() == GroupCallState::Idle {
+            return true;
+        }
+        let call_matches = self.session.call_id().is_none_or(|id| id == call_id);
+        let group_matches = self.session.group_id().is_none_or(|gid| gid == group_id);
+        call_matches && group_matches
+    }
+
     fn stop_sfu_and_clear(&mut self) {
         if let Some(rt) = self.sfu_runtime.take() {
-            if let Ok(owned) = Arc::try_unwrap(rt) {
-                owned.stop();
-            }
+            rt.shutdown();
         }
         self.participants.clear();
     }
@@ -193,9 +200,7 @@ impl CallManager {
                     is_sharing_screen: false,
                 });
             if let Some(prev) = guard.group_call.sfu_runtime.replace(runtime) {
-                if let Ok(owned) = Arc::try_unwrap(prev) {
-                    owned.stop();
-                }
+                prev.shutdown();
             }
         }
 
@@ -221,6 +226,35 @@ impl CallManager {
         self.emit_group_call_state();
         self.emit_group_screen_share(None);
         Ok(())
+    }
+
+    fn upsert_participant_for_call(
+        &self,
+        group_id: &str,
+        call_id: u32,
+        participant: GroupCallParticipantDto,
+        bind_if_idle: bool,
+    ) -> bool {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !guard.group_call.matches_active_call(group_id, call_id) {
+            return false;
+        }
+        if bind_if_idle && guard.group_call.session.state() == GroupCallState::Idle {
+            guard
+                .group_call
+                .session
+                .apply(GroupCallEvent::IncomingInvite {
+                    group_id: group_id.to_owned(),
+                    call_id,
+                    is_video: participant.video_enabled,
+                });
+            guard.group_screen_share.bind_call(group_id, call_id);
+        }
+        guard.group_call.upsert_participant(participant);
+        true
     }
 
     /// Parses and applies an incoming WS/poll group-call JSON payload into live
@@ -259,93 +293,99 @@ impl CallManager {
                 muted,
                 video_enabled,
             } => {
-                {
-                    let mut guard = self
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if guard.group_call.session.state() == GroupCallState::Idle {
-                        guard
-                            .group_call
-                            .session
-                            .apply(GroupCallEvent::IncomingInvite {
-                                group_id: group_id.clone(),
-                                call_id,
-                                is_video: video_enabled,
-                            });
-                    }
-                    guard
-                        .group_call
-                        .upsert_participant(GroupCallParticipantDto {
-                            id: user_id.clone(),
-                            name: display_name.unwrap_or(user_id),
-                            avatar_url: None,
-                            muted,
-                            video_enabled,
-                            is_sharing_screen: false,
-                        });
+                if self.upsert_participant_for_call(
+                    &group_id,
+                    call_id,
+                    GroupCallParticipantDto {
+                        id: user_id.clone(),
+                        name: display_name.unwrap_or(user_id),
+                        avatar_url: None,
+                        muted,
+                        video_enabled,
+                        is_sharing_screen: false,
+                    },
+                    true,
+                ) {
+                    self.emit_group_call_state();
                 }
-                self.emit_group_call_state();
             }
-            GroupCallEvent::ParticipantLeft { user_id, .. } => {
-                let mut cleared_sharer = false;
-                {
+            GroupCallEvent::ParticipantLeft {
+                group_id,
+                call_id,
+                user_id,
+            } => {
+                let (updated, cleared_sharer) = {
                     let mut guard = self
                         .state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.group_call.remove_participant(&user_id);
-                    if guard.group_screen_share.stop_share(&user_id).is_ok() {
-                        cleared_sharer = true;
+                    if !guard.group_call.matches_active_call(&group_id, call_id) {
+                        (false, false)
+                    } else {
+                        guard.group_call.remove_participant(&user_id);
+                        let cleared = guard.group_screen_share.stop_share(&user_id).is_ok();
+                        (true, cleared)
                     }
+                };
+                if updated {
+                    self.emit_group_call_state();
                 }
-                self.emit_group_call_state();
                 if cleared_sharer {
                     self.emit_group_screen_share(None);
                 }
             }
             GroupCallEvent::ParticipantStateChanged {
+                group_id,
+                call_id,
                 user_id,
                 muted,
                 video_enabled,
-                ..
             } => {
-                {
-                    let mut guard = self
-                        .state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard
-                        .group_call
-                        .upsert_participant(GroupCallParticipantDto {
-                            id: user_id.clone(),
-                            name: user_id,
-                            avatar_url: None,
-                            muted,
-                            video_enabled,
-                            is_sharing_screen: false,
-                        });
+                if self.upsert_participant_for_call(
+                    &group_id,
+                    call_id,
+                    GroupCallParticipantDto {
+                        id: user_id.clone(),
+                        name: user_id,
+                        avatar_url: None,
+                        muted,
+                        video_enabled,
+                        is_sharing_screen: false,
+                    },
+                    false,
+                ) {
+                    self.emit_group_call_state();
                 }
-                self.emit_group_call_state();
             }
             GroupCallEvent::ScreenShareChanged { .. } => {
                 let _res = self.handle_group_screen_share_event(event.clone());
                 self.emit_group_call_state();
             }
             GroupCallEvent::Leave { call_id } => {
-                let _res = self.handle_group_screen_share_event(GroupCallEvent::Leave { call_id });
-                {
+                let transitioned_idle = {
                     let mut guard = self
                         .state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard
+                    let effects = guard
                         .group_call
                         .session
                         .apply(GroupCallEvent::Leave { call_id });
-                    guard.group_call.stop_sfu_and_clear();
+                    let idle = effects.contains(
+                        &alolite_protocol::call::group::GroupCallEffect::StateChanged(
+                            GroupCallState::Idle,
+                        ),
+                    );
+                    if idle {
+                        guard.group_call.stop_sfu_and_clear();
+                    }
+                    idle
+                };
+                if transitioned_idle {
+                    let _res =
+                        self.handle_group_screen_share_event(GroupCallEvent::Leave { call_id });
+                    self.emit_group_call_state();
                 }
-                self.emit_group_call_state();
             }
             GroupCallEvent::StartOutgoing { .. } | GroupCallEvent::AcceptJoin => {}
         }
