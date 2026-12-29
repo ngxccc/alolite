@@ -89,7 +89,7 @@ jobs:
         run: bun run check:arch
 
       - name: Docs Lint
-        uses: ngxccc/engineered-skills/.github/actions/docs-lint@5d0df41985e51a72e604f36092c51f9ceba52b71 # main
+        uses: ngxccc/engineered-skills/.github/actions/docs-lint@fe5ba6742a308901472528ce27ded9ef2b322d9c # main
 
       - name: Check PR File Size Notices
         if: github.event_name == 'pull_request' && needs.changes.outputs.arch_check == 'true'
@@ -153,7 +153,7 @@ jobs:
           cargo clippy -p alolite-core --features typegen --test ipc_types_sync -- -D warnings
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
         with:
           tool: nextest
 
@@ -223,7 +223,7 @@ jobs:
           gui-dependencies: "true"
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
         with:
           tool: nextest
 
@@ -263,7 +263,7 @@ jobs:
           gui-dependencies: "false"
 
       - name: Setup cargo-nextest
-        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2
         with:
           tool: nextest
 
