@@ -123,6 +123,9 @@ mod native {
         Some(us.min(500_000))
     }
 
+    /// `pipewire = "0.10.1"` does not re-export `pw::keys::TARGET_OBJECT`.
+    const TARGET_OBJECT_KEY: &str = "target.object";
+
     fn build_stream_props(
         category: &str,
         target_dev: Option<&str>,
@@ -135,7 +138,7 @@ mod native {
             *pw::keys::NODE_LATENCY => "320/16000",
         };
         if let Some(dev) = target_dev {
-            props.insert("target.object", dev);
+            props.insert(TARGET_OBJECT_KEY, dev);
         }
         props
     }
@@ -613,8 +616,8 @@ mod native {
         }
 
         pub fn open_with_devices(
-            capture_dev: Option<&str>,
             playback_dev: Option<&str>,
+            capture_dev: Option<&str>,
         ) -> Result<Self> {
             let playback = PipeWirePlayback::open(playback_dev)?;
             let capture = PipeWireCapture::open(capture_dev)?;

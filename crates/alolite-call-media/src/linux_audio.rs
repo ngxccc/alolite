@@ -96,12 +96,12 @@ pub enum LinuxAudioBackend {
 
 impl LinuxAudioBackend {
     pub fn open(playback_dev: Option<&str>, capture_dev: Option<&str>) -> Result<Self> {
-        Self::open_with_devices(capture_dev, playback_dev)
+        Self::open_with_devices(playback_dev, capture_dev)
     }
 
     pub fn open_with_devices(
-        capture_dev: Option<&str>,
         playback_dev: Option<&str>,
+        capture_dev: Option<&str>,
     ) -> Result<Self> {
         match audio_backend_preference() {
             AudioBackendPreference::Pulse => Ok(Self::Pulse(PulseAudioBackend::open(
@@ -109,12 +109,12 @@ impl LinuxAudioBackend {
                 capture_dev,
             )?)),
             AudioBackendPreference::PipeWire => Ok(Self::PipeWire(
-                PipeWireAudioBackend::open_with_devices(capture_dev, playback_dev)?,
+                PipeWireAudioBackend::open_with_devices(playback_dev, capture_dev)?,
             )),
             AudioBackendPreference::Auto => {
                 if is_pipewire_runtime_available() {
                     if let Ok(pw) =
-                        PipeWireAudioBackend::open_with_devices(capture_dev, playback_dev)
+                        PipeWireAudioBackend::open_with_devices(playback_dev, capture_dev)
                     {
                         return Ok(Self::PipeWire(pw));
                     }
@@ -127,6 +127,7 @@ impl LinuxAudioBackend {
         }
     }
 
+    /// Enumerates audio devices via PulseAudio (`pipewire-pulse` on PipeWire systems).
     pub fn list_devices() -> Result<AudioDeviceList> {
         PulseAudioBackend::list_devices()
     }
