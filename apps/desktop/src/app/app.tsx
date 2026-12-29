@@ -8,15 +8,9 @@ import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { Toaster } from "@/shared/ui/sonner";
 import { TooltipProvider } from "@/shared/ui/tooltip";
-import { LoginView } from "@/features/auth/components/login-view";
 import { NavRail } from "@/features/navigation/components/nav-rail";
 import { ThreadsSidebar } from "@/features/threads/components/threads-sidebar";
 import { ChatArea } from "@/features/chat/components/chat-area";
-import { PhoneSyncBar } from "@/features/sync/components/phone-sync-bar";
-import { WipeConfirmModal } from "@/features/settings/components/wipe-confirm-modal";
-import { UnsafeLinkDialog } from "@/features/chat/components/unsafe-link-dialog";
-import { ActiveCallBar } from "@/features/call/components/active-call-bar";
-import { IncomingCallModal } from "@/features/call/components/incoming-call-modal";
 import {
   canAttachScreenshotToChat,
   openSafeExternalUrl,
@@ -31,6 +25,36 @@ import {
 import { startDesktopRuntime } from "./desktop-runtime";
 import { UpdateBanner } from "./update-banner";
 
+const LoginView = lazy(() =>
+  import("@/features/auth/components/login-view").then((m) => ({
+    default: m.LoginView,
+  })),
+);
+const PhoneSyncBar = lazy(() =>
+  import("@/features/sync/components/phone-sync-bar").then((m) => ({
+    default: m.PhoneSyncBar,
+  })),
+);
+const WipeConfirmModal = lazy(() =>
+  import("@/features/settings/components/wipe-confirm-modal").then((m) => ({
+    default: m.WipeConfirmModal,
+  })),
+);
+const UnsafeLinkDialog = lazy(() =>
+  import("@/features/chat/components/unsafe-link-dialog").then((m) => ({
+    default: m.UnsafeLinkDialog,
+  })),
+);
+const ActiveCallBar = lazy(() =>
+  import("@/features/call/components/active-call-bar").then((m) => ({
+    default: m.ActiveCallBar,
+  })),
+);
+const IncomingCallModal = lazy(() =>
+  import("@/features/call/components/incoming-call-modal").then((m) => ({
+    default: m.IncomingCallModal,
+  })),
+);
 const SettingsModal = lazy(() =>
   import("@/features/settings/components/settings-modal").then((m) => ({
     default: m.SettingsModal,
@@ -95,12 +119,15 @@ export function App() {
   const devToolsOpen = useUIStore((s) => s.devToolsOpen);
   const hasProfileModalUser = useUIStore((s) => s.profileModalUser !== null);
   const phoneSyncOpen = useUIStore((s) => s.phoneSyncOpen);
+  const wipeConfirmOpen = useUIStore((s) => s.wipeConfirmOpen);
+  const hasUnsafeUrlPrompt = useUIStore((s) => s.unsafeUrlPrompt !== null);
   const activeSection = useUIStore((s) => s.activeSection);
   const imageViewer = useUIStore((s) => s.imageViewerState);
   const setImageViewerState = useUIStore((s) => s.setImageViewerState);
   const videoViewer = useUIStore((s) => s.videoViewerState);
   const setVideoViewerState = useUIStore((s) => s.setVideoViewerState);
   const hasForwardMsg = useChatStore((s) => s.forwardMsg !== null || s.forwardBatch.length > 0);
+  const phoneSyncRunning = useChatStore((s) => s.phoneSyncRunning);
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const pendingAttachment = useChatStore((s) => s.pendingAttachment);
   const annotationEditorOpen = useChatStore((s) => s.annotationEditorOpen);
@@ -113,6 +140,7 @@ export function App() {
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
+  const callPhase = useCallStore((s) => s.phase);
   const groupParticipants = useCallStore((s) => s.groupParticipants);
 
   const [osTheme, setOsTheme] = useState<"dark" | "light" | null>(null);
@@ -272,7 +300,9 @@ export function App() {
   return (
     <TooltipProvider delay={250}>
       {!loggedIn ? (
-        <LoginView />
+        <Suspense fallback={null}>
+          <LoginView />
+        </Suspense>
       ) : (
         <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
           {!isOnline ? (
@@ -286,7 +316,11 @@ export function App() {
             </div>
           ) : null}
           <UpdateBanner />
-          <ActiveCallBar groupParticipants={groupParticipants} />
+          {callPhase !== "idle" && callPhase !== "incoming_ringing" ? (
+            <Suspense fallback={null}>
+              <ActiveCallBar groupParticipants={groupParticipants} />
+            </Suspense>
+          ) : null}
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <NavRail />
             {activeSection === "contacts" ? (
@@ -303,7 +337,11 @@ export function App() {
               </>
             )}
           </div>
-          <PhoneSyncBar />
+          {phoneSyncRunning && !phoneSyncOpen ? (
+            <Suspense fallback={null}>
+              <PhoneSyncBar />
+            </Suspense>
+          ) : null}
         </div>
       )}
 
@@ -313,10 +351,10 @@ export function App() {
         {hasForwardMsg ? <ForwardModal /> : null}
         {devToolsOpen ? <DevToolsModal /> : null}
         {hasProfileModalUser ? <UserProfileModal /> : null}
+        {wipeConfirmOpen ? <WipeConfirmModal /> : null}
+        {hasUnsafeUrlPrompt ? <UnsafeLinkDialog /> : null}
+        {callPhase === "incoming_ringing" ? <IncomingCallModal /> : null}
       </Suspense>
-      <WipeConfirmModal />
-      <UnsafeLinkDialog />
-      <IncomingCallModal />
       <Suspense fallback={null}>
         {annotationEditorOpen &&
         pendingAttachment &&
