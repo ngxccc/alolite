@@ -1,7 +1,7 @@
 version: 2
 updates:
   # ── Cargo (Rust Dependencies) ──
-  # Group all non-breaking updates (minor and patch) into a single weekly PR.
+  # Group all non-breaking minor/patch updates into a single weekly PR.
   # Major version updates (breaking API changes) are excluded so automated PRs do not break CI.
   - package-ecosystem: "cargo"
     directory: "/"
@@ -19,7 +19,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # ── GitHub Actions Workflows & Composite Actions ──
+  # ── GitHub Actions Workflows ──
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

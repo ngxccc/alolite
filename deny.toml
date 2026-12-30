@@ -5,9 +5,7 @@ all-features = true
 [advisories]
 unmaintained = "workspace"
 yanked = "deny"
-ignore = [
-  { id = "RUSTSEC-2026-0724", reason = "Transitive zbus 5.x pinned by tauri-plugin-{notification,opener,single-instance}, ksni, and keyring/secret-service; AloLite only uses the user session bus, not a privileged system service" },
-]
+ignore = []
 
 [licenses]
 confidence-threshold = 0.9

@@ -39,6 +39,7 @@ mod messaging;
 mod polls;
 mod quick_messages;
 mod social;
+mod storage_tools;
 mod store_handle;
 mod sync_pipeline;
 mod threads;

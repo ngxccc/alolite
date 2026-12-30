@@ -141,10 +141,6 @@ pub(super) fn migrate_plaintext_db_locked(
 
 pub fn collect_history_db_paths(paths: &AppPaths) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    let legacy = paths.legacy_history_db();
-    if legacy.exists() {
-        candidates.push(legacy);
-    }
     let accounts_dir = paths.accounts_dir();
     if let Ok(entries) = std::fs::read_dir(&accounts_dir) {
         for entry in entries.flatten() {

@@ -112,15 +112,14 @@ fn plaintext_db_migrates_to_sqlcipher_when_opened_with_keyring() {
 }
 
 #[test]
-fn migrate_all_history_dbs_encrypts_legacy_and_account_dbs_when_plaintext() {
+fn migrate_all_history_dbs_encrypts_account_dbs_when_plaintext() {
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
     std::fs::create_dir_all(paths.accounts_dir()).unwrap();
 
     let targets = [
-        paths.legacy_history_db(),
-        paths.account_history_db("111"),
-        paths.account_history_db("222"),
+        paths.account_history_db("111").unwrap(),
+        paths.account_history_db("222").unwrap(),
     ];
     for (idx, p) in targets.iter().enumerate() {
         let mut plain = MessageStore::open_unencrypted_rw_for_test(p).unwrap();
@@ -137,7 +136,7 @@ fn migrate_all_history_dbs_encrypts_legacy_and_account_dbs_when_plaintext() {
 
     let key_store = MasterKeyStore::with_backend(Arc::new(InMemoryKeyringBackend::default()));
     let count = MessageStore::migrate_all_history_dbs_with_keyring(&paths, &key_store).unwrap();
-    assert_eq!(count, 3);
+    assert_eq!(count, 2);
     assert_eq!(
         MessageStore::migrate_all_history_dbs_with_keyring(&paths, &key_store).unwrap(),
         0

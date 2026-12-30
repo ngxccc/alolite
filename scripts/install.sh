@@ -5,7 +5,9 @@ set -euo pipefail
 REPO="ngxccc/alolite"
 VERSION="${ALOLITE_VERSION:-latest}"
 METHOD="${ALOLITE_INSTALL_METHOD:-}"
+CPU_PROFILE="${ALOLITE_CPU_PROFILE:-}"
 OS_RELEASE_PATH="${ALOLITE_OS_RELEASE:-/etc/os-release}"
+CPUINFO_PATH="${ALOLITE_CPUINFO:-/proc/cpuinfo}"
 ACTION="install"
 
 APPIMAGE_BIN="$HOME/.local/bin/alolite-desktop"
@@ -23,6 +25,7 @@ Tùy chọn:
 Biến môi trường:
   ALOLITE_VERSION         Phiên bản cần cài (mặc định: latest)
   ALOLITE_INSTALL_METHOD  Ép kiểu cài đặt: deb | rpm | appimage
+  ALOLITE_CPU_PROFILE     Ép profile CPU Linux: v2 | v3 (mặc định: tự nhận diện)
 EOF
 }
 
@@ -93,6 +96,42 @@ detect_method() {
     fi
 }
 
+detect_cpu_profile() {
+    if [ -n "$CPU_PROFILE" ]; then
+        case "$CPU_PROFILE" in
+            v2|x86-64-v2|x86_64-v2|legacy)
+                echo "v2"
+                return
+                ;;
+            v3|x86-64-v3|x86_64-v3|modern)
+                echo "v3"
+                return
+                ;;
+            *)
+                echo "Lỗi: ALOLITE_CPU_PROFILE phải là v2 hoặc v3 (nhận được: $CPU_PROFILE)." >&2
+                exit 1
+                ;;
+        esac
+    fi
+
+    if [ -r "$CPUINFO_PATH" ]; then
+        local flags=""
+        flags="$(grep -m1 -E '^flags[[:space:]]*:' "$CPUINFO_PATH" | cut -d: -f2- || true)"
+        local padded=" ${flags} "
+        if [[ "$padded" == *" avx2 "* ]] && \
+           [[ "$padded" == *" fma "* ]] && \
+           [[ "$padded" == *" bmi1 "* ]] && \
+           [[ "$padded" == *" bmi2 "* ]] && \
+           [[ "$padded" == *" movbe "* ]] && \
+           [[ "$padded" == *" f16c "* ]]; then
+            echo "v3"
+            return
+        fi
+    fi
+
+    echo "v2"
+}
+
 uninstall_alolite() {
     local removed=0
 
@@ -155,6 +194,7 @@ if [ "$VERSION" != "latest" ]; then
 fi
 
 TARGET_METHOD="$(detect_method)"
+TARGET_CPU_PROFILE="$(detect_cpu_profile)"
 
 CURL_PROTO_ARGS=(--proto '=https' --tlsv1.2)
 if [ -n "${ALOLITE_BASE_URL:-}" ]; then
@@ -189,9 +229,33 @@ case "$TARGET_METHOD" in
     appimage) EXT_REGEX='\.AppImage$' ;;
 esac
 
-ASSET_LINE="$(grep -E "^[0-9a-fA-F]{64}[[:space:]]+[^[:space:]/]+${EXT_REGEX}" "$TMP_DIR/SHA256SUMS.txt" | head -n1 || true)"
+select_asset_line() {
+    local sums_file="$1"
+    local ext_regex="$2"
+    local cpu_profile="$3"
+    local line=""
+
+    if [ "$cpu_profile" = "v3" ]; then
+        line="$(grep -E "^[0-9a-fA-F]{64}[[:space:]]+[^[:space:]/]+-v3${ext_regex}" "$sums_file" | head -n1 || true)"
+        if [ -n "$line" ]; then
+            printf '%s\n' "$line"
+            return
+        fi
+    fi
+
+    line="$(grep -E "^[0-9a-fA-F]{64}[[:space:]]+[^[:space:]/]+-v2${ext_regex}" "$sums_file" | head -n1 || true)"
+    if [ -n "$line" ]; then
+        printf '%s\n' "$line"
+        return
+    fi
+
+    # Fallback for older single-artifact releases without -v2/-v3 suffix (never pick -v3 on v2 CPU).
+    grep -E "^[0-9a-fA-F]{64}[[:space:]]+[^[:space:]/]+${ext_regex}" "$sums_file" | grep -Ev -- "-v3${ext_regex}" | head -n1 || true
+}
+
+ASSET_LINE="$(select_asset_line "$TMP_DIR/SHA256SUMS.txt" "$EXT_REGEX" "$TARGET_CPU_PROFILE")"
 if [ -z "$ASSET_LINE" ]; then
-    echo "Lỗi: Không tìm thấy gói phù hợp (${TARGET_METHOD}) trong SHA256SUMS.txt." >&2
+    echo "Lỗi: Không tìm thấy gói phù hợp (${TARGET_METHOD}, ${TARGET_CPU_PROFILE}) trong SHA256SUMS.txt." >&2
     exit 1
 fi
 

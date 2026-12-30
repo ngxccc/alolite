@@ -139,6 +139,8 @@ WebKitGTK plays inline `<video>` through GStreamer. AloLite checks for `qtdemux`
 
 These match the `Recommends` of the `.deb`/`.rpm` packages.
 
+> **Wayland GPU / DMA-BUF note.** `alolite-desktop` uses WebKitGTK's default GPU/DMA-BUF compositing on Wayland for smooth UI and media rendering. If you hit a blank or black WebView screen on affected drivers or compositors (for example, some NVIDIA + Hyprland setups), opt into software compositing with `WEBKIT_DISABLE_DMABUF_RENDERER=1 alolite-desktop`.
+
 </details>
 
 ### Windows

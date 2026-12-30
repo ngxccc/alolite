@@ -29,7 +29,7 @@ export { OCR_PROGRESS_EVENT } from "./ipc.constants";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   formatCoreErrorReason,
@@ -713,6 +713,24 @@ export const ipc = {
     }),
   exportCustomStickersTemplate: () => call<string>("export_custom_stickers_tpl"),
   exportDiagnosticReport: () => call<string>("export_diagnostic_report"),
+  getStorageUsage: () =>
+    call<{
+      database_bytes: number;
+      media_cache_bytes: number;
+      rendered_cache_bytes: number;
+      logs_bytes: number;
+    }>("get_storage_usage"),
+  clearStorageCache: () => call<number>("clear_storage_cache"),
+  exportChatHistory: (args: {
+    threadId?: string | null;
+    format: "json" | "csv" | "md";
+    destPath: string;
+  }) =>
+    call<number>("export_chat_history", {
+      threadId: args.threadId ?? null,
+      format: args.format,
+      destPath: args.destPath,
+    }),
   openDiagnosticsDir: () => dispatchStrict({ type: "OpenDiagnosticsDir" }),
   openLogsDir: () => dispatchStrict({ type: "OpenLogsDir" }),
   previewLogCleanup: (request: LogCleanupRequest) =>
@@ -761,6 +779,24 @@ export const ipc = {
     }),
   answerCall: (accept: boolean) => dispatchStrict({ type: "AnswerCall", payload: { accept } }),
   endCall: () => dispatchStrict({ type: "EndCall" }),
+  startGroupCall: (groupId: string, callId: number, memberIds: string[], isVideo = false) =>
+    dispatchStrict({
+      type: "StartGroupCall",
+      payload: {
+        group_id: groupId,
+        call_id: callId,
+        member_ids: memberIds,
+        is_video: isVideo,
+      },
+    }),
+  leaveGroupCall: (groupId: string, callId: number) =>
+    dispatchStrict({
+      type: "LeaveGroupCall",
+      payload: {
+        group_id: groupId,
+        call_id: callId,
+      },
+    }),
   setCallMuted: (muted: boolean) => dispatchStrict({ type: "SetCallMuted", payload: { muted } }),
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
   setCallCameraEnabled: (enabled: boolean) =>
@@ -900,6 +936,25 @@ export const ipc = {
     });
     return typeof res === "string" ? res : null;
   },
+  async pickSaveFile(options: {
+    defaultPath: string;
+    title?: string;
+    filterName: string;
+    extensions: string[];
+  }): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      throw new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite.");
+    }
+    const res = await saveDialog({
+      defaultPath: options.defaultPath,
+      title: options.title,
+      filters: [{ name: options.filterName, extensions: options.extensions }],
+    });
+    return typeof res === "string" ? res : null;
+  },
+  getAutostartEnabled: (): Promise<boolean> => call<boolean>("get_autostart_enabled"),
+  setAutostartEnabled: (enabled: boolean, startHidden: boolean): Promise<boolean> =>
+    call<boolean>("set_autostart_enabled", { enabled, startHidden }),
 };
 
 const defaultIpcClient: IpcClient = {

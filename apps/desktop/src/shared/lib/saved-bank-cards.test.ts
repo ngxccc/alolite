@@ -1,4 +1,3 @@
-import { LEGACY_SAVED_BANK_CARDS_KEY } from "./saved-bank-cards.constants";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { BankCardPayload } from "@/shared/types/ipc.generated";
 import {
@@ -89,18 +88,7 @@ describe("saved-bank-cards storage (M-18)", () => {
     expect(loadSavedBankCards("")).toEqual([]);
   });
 
-  it("removes legacy global v1 entry on load, save, and clear", () => {
-    localStorage.setItem(LEGACY_SAVED_BANK_CARDS_KEY, JSON.stringify([makeCard()]));
-    expect(loadSavedBankCards("1001")).toEqual([]);
-    expect(localStorage.getItem(LEGACY_SAVED_BANK_CARDS_KEY)).toBeNull();
-
-    localStorage.setItem(LEGACY_SAVED_BANK_CARDS_KEY, JSON.stringify([makeCard()]));
-    saveSavedBankCards("1001", [makeCard()]);
-    expect(localStorage.getItem(LEGACY_SAVED_BANK_CARDS_KEY)).toBeNull();
-  });
-
-  it("clears specific account or all accounts and legacy key", () => {
-    localStorage.setItem(LEGACY_SAVED_BANK_CARDS_KEY, JSON.stringify([makeCard()]));
+  it("clears specific account or all accounts", () => {
     saveSavedBankCards("1001", [makeCard({ id: "a1" })]);
     saveSavedBankCards("2002", [makeCard({ id: "b1" })]);
     localStorage.setItem("unrelated.key", "keep");
@@ -110,9 +98,7 @@ describe("saved-bank-cards storage (M-18)", () => {
     expect(loadSavedBankCards("2002")).toHaveLength(1);
     expect(localStorage.getItem("unrelated.key")).toBe("keep");
 
-    localStorage.setItem(LEGACY_SAVED_BANK_CARDS_KEY, "legacy");
     clearSavedBankCards();
-    expect(localStorage.getItem(LEGACY_SAVED_BANK_CARDS_KEY)).toBeNull();
     expect(loadSavedBankCards("2002")).toEqual([]);
     expect(localStorage.getItem("unrelated.key")).toBe("keep");
   });
