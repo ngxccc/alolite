@@ -62,7 +62,6 @@ jobs:
         with:
           packaging-tools: "true"
           gui-dependencies: "true"
-          sccache: "false"
           cache-targets: "true"
           cache-key: "${{ inputs.cache-key-prefix || 'build' }}-linux-ubuntu24-${{ matrix.profile }}"
 
@@ -90,7 +89,6 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          sccache: "false"
           cache-targets: "true"
           cache-key: "${{ inputs.cache-key-prefix || 'build' }}-windows"
 

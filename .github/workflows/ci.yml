@@ -129,7 +129,6 @@ jobs:
           components: "rustfmt, clippy"
           cache-targets: "true"
           cache-key: "ci-core-mcp-ubuntu24"
-          sccache: "false"
           gui-dependencies: "false"
 
       - name: Format Check
@@ -207,7 +206,6 @@ jobs:
         with:
           cache-targets: "true"
           cache-key: "ci-desktop-check-ubuntu24"
-          sccache: "false"
           gui-dependencies: "true"
 
       - name: Setup cargo-nextest
@@ -247,7 +245,6 @@ jobs:
         with:
           cache-targets: "true"
           cache-key: "ci-windows-check"
-          sccache: "false"
           gui-dependencies: "false"
 
       - name: Setup cargo-nextest
