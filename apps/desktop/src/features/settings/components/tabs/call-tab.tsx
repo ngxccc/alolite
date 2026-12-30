@@ -10,6 +10,7 @@ import { Slider } from "@/shared/ui/slider";
 import { useCallStore, useUIStore } from "@/stores";
 import { SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
+import { CustomRingtoneControls } from "./call/custom-ringtone-controls";
 
 export function CallTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
@@ -235,6 +236,10 @@ export function CallTab({ settings, updateSettings }: SettingsTabProps) {
             }
           />
         </div>
+        <CustomRingtoneControls
+          enabled={settings.call_ringtone_enabled}
+          volumePct={settings.call_ringtone_volume_percent}
+        />
       </SettingCard>
     </>
   );

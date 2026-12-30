@@ -277,6 +277,175 @@ pub fn is_excluded_archive_msg_type(code: i64) -> bool {
     matches!(code, 20 | 21 | 25 | 26 | 29 | 32 | 34 | 35 | 45 | 51 | 52)
 }
 
+fn apply_bin_net_quote(
+    q: &BinNetQuote,
+    fid_map: &HashMap<i64, String>,
+    meta: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    let q_id = q
+        .global_msg_id
+        .filter(|&id| id > 0)
+        .or_else(|| q.cli_msg_id.filter(|&id| id > 0))
+        .map(|id| id.to_string());
+    if let Some(qid) = q_id {
+        meta.insert("reply_to_id".into(), json!(qid));
+    }
+    let q_sender = q
+        .from_d
+        .as_ref()
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .or_else(|| q.owner_id.and_then(|oid| fid_map.get(&oid).cloned()));
+    if let Some(qs) = q_sender {
+        meta.insert("reply_to_sender".into(), json!(qs));
+    }
+    let q_text = q
+        .msg
+        .as_ref()
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .or_else(|| {
+            q.attach
+                .as_ref()
+                .filter(|a| !a.is_empty())
+                .map(|_| "[Đính kèm]".to_string())
+        });
+    if let Some(qt) = q_text {
+        meta.insert("reply_to_text".into(), json!(qt));
+    }
+}
+
+fn apply_bin_net_mentions(
+    raw_mentions: &[BinNetMention],
+    fid_map: &HashMap<i64, String>,
+    meta: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    if raw_mentions.is_empty() {
+        return;
+    }
+    let mentions: Vec<serde_json::Value> = raw_mentions
+        .iter()
+        .filter_map(|m| {
+            let pos = m.pos?;
+            let len = m.len?;
+            if pos < 0 || len <= 0 {
+                return None;
+            }
+            let mut obj = serde_json::Map::with_capacity(4);
+            if let Some(uid) = m.uid {
+                let uid_str = if uid == -1 {
+                    "-1".to_string()
+                } else {
+                    fid_map
+                        .get(&uid)
+                        .cloned()
+                        .unwrap_or_else(|| uid.to_string())
+                };
+                obj.insert("uid".into(), json!(uid_str));
+            }
+            obj.insert("pos".into(), json!(pos));
+            obj.insert("len".into(), json!(len));
+            if let Some(mention_type) = m.mention_type {
+                obj.insert("type".into(), json!(mention_type));
+            }
+            Some(serde_json::Value::Object(obj))
+        })
+        .collect();
+    if !mentions.is_empty() {
+        meta.insert("mentions".into(), serde_json::Value::Array(mentions));
+    }
+}
+
+fn apply_bin_net_attachment(
+    att: &BinNetAttach,
+    msg_type_num: i64,
+    text: &mut String,
+    meta: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    if let Some(action) = att.action.as_deref() {
+        if action == "recommened.calltime" && text.is_empty() {
+            *text = "[Cuộc gọi thoại/video]".to_string();
+        } else if action == "recommened.misscall" && text.is_empty() {
+            *text = "[Cuộc gọi nhỡ]".to_string();
+        }
+    }
+
+    if msg_type_num == 10 || att.cat_id.is_some() {
+        if let Some(sid) = att.id.filter(|&n| n >= 0) {
+            let cid = att.cat_id.unwrap_or(0).max(0);
+            let st = att
+                .attach_type
+                .as_deref()
+                .and_then(|t| t.parse::<u64>().ok())
+                .unwrap_or(7);
+            meta.insert("stickerId".into(), json!(sid as u64));
+            meta.insert("cateId".into(), json!(cid as u64));
+            meta.insert("type".into(), json!(st));
+            if text.is_empty() {
+                *text = "[Nhãn dán]".to_string();
+            }
+        }
+    } else if matches!(msg_type_num, 2 | 3 | 4 | 31) {
+        let ori = att.href.as_deref().map(jxl_to_jpg_url).unwrap_or_default();
+        let thumb = att
+            .thumb
+            .as_deref()
+            .or(att.href.as_deref())
+            .map(jxl_to_jpg_url)
+            .unwrap_or_default();
+        let title = att
+            .title
+            .as_deref()
+            .filter(|s| !s.is_empty() && *s != "sendBubbleMessage")
+            .unwrap_or("[Hình ảnh]");
+        if !ori.is_empty() {
+            meta.insert("link_url".into(), json!(ori));
+        }
+        if !thumb.is_empty() {
+            meta.insert("link_thumb".into(), json!(thumb));
+        }
+        meta.insert("link_title".into(), json!(title));
+        meta.insert("link_src".into(), json!("Hình ảnh Zalo"));
+        if text.is_empty() {
+            *text = title.to_string();
+        }
+    } else {
+        let href = att.href.as_deref().unwrap_or_default();
+        let thumb = att.thumb.as_deref().map(jxl_to_jpg_url).unwrap_or_default();
+        let title = att
+            .title
+            .as_deref()
+            .filter(|s| !s.is_empty() && *s != "sendBubbleMessage")
+            .unwrap_or_default();
+        let desc = att
+            .description
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_default();
+        if !href.is_empty() {
+            meta.insert("link_url".into(), json!(href));
+        }
+        if !title.is_empty() {
+            meta.insert("link_title".into(), json!(title));
+        }
+        if !desc.is_empty() {
+            meta.insert("link_desc".into(), json!(desc));
+        }
+        if !thumb.is_empty() {
+            meta.insert("link_thumb".into(), json!(thumb));
+        }
+        if text.is_empty() {
+            if !title.is_empty() {
+                *text = title.to_string();
+            } else if !desc.is_empty() {
+                *text = desc.to_string();
+            } else if !href.is_empty() {
+                *text = href.to_string();
+            }
+        }
+    }
+}
+
 pub fn build_synced_message_content(
     msg_type_num: i64,
     content_opt: Option<&str>,
@@ -291,151 +460,12 @@ pub fn build_synced_message_content(
     let mut meta = serde_json::Map::with_capacity(if parsed_bin.is_some() { 6 } else { 0 });
 
     if let Some(bn) = parsed_bin {
-        if let Some(q) = bn.quote {
-            let q_id = q
-                .global_msg_id
-                .filter(|&id| id > 0)
-                .or_else(|| q.cli_msg_id.filter(|&id| id > 0))
-                .map(|id| id.to_string());
-            if let Some(qid) = q_id {
-                meta.insert("reply_to_id".into(), json!(qid));
-            }
-            let q_sender = q
-                .from_d
-                .filter(|s| !s.is_empty())
-                .or_else(|| q.owner_id.and_then(|oid| fid_map.get(&oid).cloned()));
-            if let Some(qs) = q_sender {
-                meta.insert("reply_to_sender".into(), json!(qs));
-            }
-            let q_text = q.msg.filter(|s| !s.is_empty()).or_else(|| {
-                q.attach
-                    .as_ref()
-                    .filter(|a| !a.is_empty())
-                    .map(|_| "[Đính kèm]".to_string())
-            });
-            if let Some(qt) = q_text {
-                meta.insert("reply_to_text".into(), json!(qt));
-            }
+        if let Some(q) = bn.quote.as_ref() {
+            apply_bin_net_quote(q, fid_map, &mut meta);
         }
-
-        if !bn.mentions.is_empty() {
-            let mentions: Vec<serde_json::Value> = bn
-                .mentions
-                .iter()
-                .filter_map(|m| {
-                    let pos = m.pos?;
-                    let len = m.len?;
-                    if pos < 0 || len <= 0 {
-                        return None;
-                    }
-                    let mut obj = serde_json::Map::with_capacity(4);
-                    if let Some(uid) = m.uid {
-                        let uid_str = if uid == -1 {
-                            "-1".to_string()
-                        } else {
-                            fid_map
-                                .get(&uid)
-                                .cloned()
-                                .unwrap_or_else(|| uid.to_string())
-                        };
-                        obj.insert("uid".into(), json!(uid_str));
-                    }
-                    obj.insert("pos".into(), json!(pos));
-                    obj.insert("len".into(), json!(len));
-                    if let Some(mention_type) = m.mention_type {
-                        obj.insert("type".into(), json!(mention_type));
-                    }
-                    Some(serde_json::Value::Object(obj))
-                })
-                .collect();
-            if !mentions.is_empty() {
-                meta.insert("mentions".into(), serde_json::Value::Array(mentions));
-            }
-        }
-
+        apply_bin_net_mentions(&bn.mentions, fid_map, &mut meta);
         if let Some(att) = bn.attachs.first() {
-            if let Some(action) = att.action.as_deref() {
-                if action == "recommened.calltime" && text.is_empty() {
-                    text = "[Cuộc gọi thoại/video]".to_string();
-                } else if action == "recommened.misscall" && text.is_empty() {
-                    text = "[Cuộc gọi nhỡ]".to_string();
-                }
-            }
-
-            if msg_type_num == 10 || att.cat_id.is_some() {
-                if let Some(sid) = att.id.filter(|&n| n >= 0) {
-                    let cid = att.cat_id.unwrap_or(0).max(0);
-                    let st = att
-                        .attach_type
-                        .as_deref()
-                        .and_then(|t| t.parse::<u64>().ok())
-                        .unwrap_or(7);
-                    meta.insert("stickerId".into(), json!(sid as u64));
-                    meta.insert("cateId".into(), json!(cid as u64));
-                    meta.insert("type".into(), json!(st));
-                    if text.is_empty() {
-                        text = "[Nhãn dán]".to_string();
-                    }
-                }
-            } else if matches!(msg_type_num, 2 | 3 | 4 | 31) {
-                let ori = att.href.as_deref().map(jxl_to_jpg_url).unwrap_or_default();
-                let thumb = att
-                    .thumb
-                    .as_deref()
-                    .or(att.href.as_deref())
-                    .map(jxl_to_jpg_url)
-                    .unwrap_or_default();
-                let title = att
-                    .title
-                    .as_deref()
-                    .filter(|s| !s.is_empty() && *s != "sendBubbleMessage")
-                    .unwrap_or("[Hình ảnh]");
-                if !ori.is_empty() {
-                    meta.insert("link_url".into(), json!(ori));
-                }
-                if !thumb.is_empty() {
-                    meta.insert("link_thumb".into(), json!(thumb));
-                }
-                meta.insert("link_title".into(), json!(title));
-                meta.insert("link_src".into(), json!("Hình ảnh Zalo"));
-                if text.is_empty() {
-                    text = title.to_string();
-                }
-            } else {
-                let href = att.href.as_deref().unwrap_or_default();
-                let thumb = att.thumb.as_deref().map(jxl_to_jpg_url).unwrap_or_default();
-                let title = att
-                    .title
-                    .as_deref()
-                    .filter(|s| !s.is_empty() && *s != "sendBubbleMessage")
-                    .unwrap_or_default();
-                let desc = att
-                    .description
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_default();
-                if !href.is_empty() {
-                    meta.insert("link_url".into(), json!(href));
-                }
-                if !title.is_empty() {
-                    meta.insert("link_title".into(), json!(title));
-                }
-                if !desc.is_empty() {
-                    meta.insert("link_desc".into(), json!(desc));
-                }
-                if !thumb.is_empty() {
-                    meta.insert("link_thumb".into(), json!(thumb));
-                }
-                if text.is_empty() {
-                    if !title.is_empty() {
-                        text = title.to_string();
-                    } else if !desc.is_empty() {
-                        text = desc.to_string();
-                    } else if !href.is_empty() {
-                        text = href.to_string();
-                    }
-                }
-            }
+            apply_bin_net_attachment(att, msg_type_num, &mut text, &mut meta);
         }
     } else if text.is_empty() {
         if let Some(bn_raw) = bin_net_opt {

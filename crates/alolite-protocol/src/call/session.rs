@@ -205,6 +205,132 @@ impl CallSession {
         self.screen_sharing
     }
 
+    fn apply_start_outgoing(
+        &mut self,
+        call_id: u32,
+        sess_id: String,
+        peer_id: String,
+        srtp_mode: u8,
+    ) -> Result<Vec<CallEffect>> {
+        if self.state != CallState::Idle {
+            bail!("cannot start outgoing call while in state {:?}", self.state);
+        }
+        self.state = CallState::OutgoingRinging;
+        self.call_id = Some(call_id);
+        self.sess_id = Some(sess_id);
+        self.peer_id = Some(peer_id);
+        self.direction = Some(CallDirection::Outgoing);
+        self.srtp_mode = srtp_mode;
+        self.is_muted = false;
+        self.is_held = false;
+        self.zrtp_ready = false;
+        self.end_reason = None;
+        Ok(vec![
+            CallEffect::StateChanged(CallState::OutgoingRinging),
+            CallEffect::StartZrtpAndMedia,
+        ])
+    }
+
+    fn apply_incoming_invite(
+        &mut self,
+        call_id: u32,
+        sess_id: String,
+        peer_id: String,
+        srtp_mode: u8,
+    ) -> Result<Vec<CallEffect>> {
+        if self.state != CallState::Idle {
+            if self.call_id == Some(call_id) {
+                return Ok(Vec::new());
+            }
+            return Ok(vec![CallEffect::RejectBusy {
+                call_id,
+                sess_id,
+                peer_id,
+            }]);
+        }
+        self.state = CallState::IncomingRinging;
+        self.call_id = Some(call_id);
+        self.sess_id = Some(sess_id);
+        self.peer_id = Some(peer_id);
+        self.direction = Some(CallDirection::Incoming);
+        self.srtp_mode = srtp_mode;
+        self.is_muted = false;
+        self.is_held = false;
+        self.end_reason = None;
+        Ok(vec![
+            CallEffect::StateChanged(CallState::IncomingRinging),
+            CallEffect::SendSignal(CallSignalCode::RingRing),
+        ])
+    }
+
+    fn apply_peer_answered(&mut self, call_id: u32, accepted: bool) -> Result<Vec<CallEffect>> {
+        if self.call_id != Some(call_id) {
+            return Ok(Vec::new());
+        }
+        if self.state == CallState::IncomingRinging {
+            // Multi-device: another device answered or declined; clear local UI/ringing
+            // silently without sending Cancel/Reject/EndCall/LogEndCall (`signals: false`).
+            return self.begin_ending(CallEndReason::HandledElsewhere, false, None);
+        }
+        if self.state != CallState::OutgoingRinging {
+            return Ok(Vec::new());
+        }
+        if accepted {
+            if self.zrtp_ready {
+                self.state = CallState::Active;
+                Ok(vec![
+                    CallEffect::StateChanged(CallState::Connecting),
+                    CallEffect::SendSignal(CallSignalCode::AnswerAck),
+                    CallEffect::StateChanged(CallState::Active),
+                ])
+            } else {
+                self.state = CallState::Connecting;
+                Ok(vec![
+                    CallEffect::StateChanged(CallState::Connecting),
+                    CallEffect::SendSignal(CallSignalCode::AnswerAck),
+                ])
+            }
+        } else {
+            self.begin_ending(CallEndReason::Rejected, false, None)
+        }
+    }
+
+    fn apply_media_ready(&mut self, call_id: u32) -> Result<Vec<CallEffect>> {
+        if self.call_id != Some(call_id) {
+            return Ok(Vec::new());
+        }
+        match self.state {
+            CallState::OutgoingRinging if self.direction == Some(CallDirection::Outgoing) => {
+                self.zrtp_ready = true;
+                // Emit 11301 request (416) once ZRTP/Echo is ready so the server
+                // pushes the incoming ring invite to the callee's device.
+                Ok(vec![CallEffect::SendSignal(CallSignalCode::Request)])
+            }
+            CallState::Connecting => {
+                self.zrtp_ready = true;
+                self.state = CallState::Active;
+                Ok(vec![CallEffect::StateChanged(CallState::Active)])
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn apply_teardown_complete(&mut self) -> Result<Vec<CallEffect>> {
+        if self.state != CallState::Ending {
+            return Ok(Vec::new());
+        }
+        let call_id = self.call_id.unwrap_or(0);
+        let reason = self.end_reason.unwrap_or(CallEndReason::Normal);
+        self.reset_to_idle();
+        let mut effects = Vec::with_capacity(3);
+        if reason != CallEndReason::HandledElsewhere {
+            effects.push(CallEffect::SendSignal(CallSignalCode::LogEndCall));
+        }
+        effects.push(CallEffect::CallFinished { call_id, reason });
+        effects.push(CallEffect::StateChanged(CallState::Idle));
+        Ok(effects)
+    }
+
     pub fn apply(&mut self, event: CallEvent) -> Result<Vec<CallEffect>> {
         match event {
             CallEvent::StartOutgoing {
@@ -212,94 +338,22 @@ impl CallSession {
                 sess_id,
                 peer_id,
                 srtp_mode,
-            } => {
-                if self.state != CallState::Idle {
-                    bail!("cannot start outgoing call while in state {:?}", self.state);
-                }
-                self.state = CallState::OutgoingRinging;
-                self.call_id = Some(call_id);
-                self.sess_id = Some(sess_id);
-                self.peer_id = Some(peer_id);
-                self.direction = Some(CallDirection::Outgoing);
-                self.srtp_mode = srtp_mode;
-                self.is_muted = false;
-                self.is_held = false;
-                self.zrtp_ready = false;
-                self.end_reason = None;
-                Ok(vec![
-                    CallEffect::StateChanged(CallState::OutgoingRinging),
-                    CallEffect::StartZrtpAndMedia,
-                ])
-            }
+            } => self.apply_start_outgoing(call_id, sess_id, peer_id, srtp_mode),
 
             CallEvent::IncomingInvite {
                 call_id,
                 sess_id,
                 peer_id,
                 srtp_mode,
-            } => {
-                if self.state != CallState::Idle {
-                    if self.call_id == Some(call_id) {
-                        return Ok(Vec::new());
-                    }
-                    return Ok(vec![CallEffect::RejectBusy {
-                        call_id,
-                        sess_id,
-                        peer_id,
-                    }]);
-                }
-                self.state = CallState::IncomingRinging;
-                self.call_id = Some(call_id);
-                self.sess_id = Some(sess_id);
-                self.peer_id = Some(peer_id);
-                self.direction = Some(CallDirection::Incoming);
-                self.srtp_mode = srtp_mode;
-                self.is_muted = false;
-                self.is_held = false;
-                self.end_reason = None;
-                Ok(vec![
-                    CallEffect::StateChanged(CallState::IncomingRinging),
-                    CallEffect::SendSignal(CallSignalCode::RingRing),
-                ])
-            }
+            } => self.apply_incoming_invite(call_id, sess_id, peer_id, srtp_mode),
 
             CallEvent::PeerRingRing { call_id } => {
-                if self.call_id != Some(call_id) {
-                    return Ok(Vec::new());
-                }
+                let _ = self.call_id == Some(call_id);
                 Ok(Vec::new())
             }
 
             CallEvent::PeerAnswered { call_id, accepted } => {
-                if self.call_id != Some(call_id) {
-                    return Ok(Vec::new());
-                }
-                if self.state == CallState::IncomingRinging {
-                    // Multi-device: another device answered or declined; clear local UI/ringing
-                    // silently without sending Cancel/Reject/EndCall/LogEndCall (`signals: false`).
-                    return self.begin_ending(CallEndReason::HandledElsewhere, false, None);
-                }
-                if self.state != CallState::OutgoingRinging {
-                    return Ok(Vec::new());
-                }
-                if accepted {
-                    if self.zrtp_ready {
-                        self.state = CallState::Active;
-                        Ok(vec![
-                            CallEffect::StateChanged(CallState::Connecting),
-                            CallEffect::SendSignal(CallSignalCode::AnswerAck),
-                            CallEffect::StateChanged(CallState::Active),
-                        ])
-                    } else {
-                        self.state = CallState::Connecting;
-                        Ok(vec![
-                            CallEffect::StateChanged(CallState::Connecting),
-                            CallEffect::SendSignal(CallSignalCode::AnswerAck),
-                        ])
-                    }
-                } else {
-                    self.begin_ending(CallEndReason::Rejected, false, None)
-                }
+                self.apply_peer_answered(call_id, accepted)
             }
 
             CallEvent::AcceptIncoming { call_id } => {
@@ -321,27 +375,7 @@ impl CallSession {
                 self.begin_ending(CallEndReason::Rejected, false, Some(CallSignalCode::Answer))
             }
 
-            CallEvent::MediaReady { call_id } => {
-                if self.call_id != Some(call_id) {
-                    return Ok(Vec::new());
-                }
-                match self.state {
-                    CallState::OutgoingRinging
-                        if self.direction == Some(CallDirection::Outgoing) =>
-                    {
-                        self.zrtp_ready = true;
-                        // Emit 11301 request (416) once ZRTP/Echo is ready so the server
-                        // pushes the incoming ring invite to the callee's device.
-                        Ok(vec![CallEffect::SendSignal(CallSignalCode::Request)])
-                    }
-                    CallState::Connecting => {
-                        self.zrtp_ready = true;
-                        self.state = CallState::Active;
-                        Ok(vec![CallEffect::StateChanged(CallState::Active)])
-                    }
-                    _ => Ok(Vec::new()),
-                }
-            }
+            CallEvent::MediaReady { call_id } => self.apply_media_ready(call_id),
 
             CallEvent::LocalCancel => {
                 if self.state != CallState::OutgoingRinging {
@@ -404,77 +438,64 @@ impl CallSession {
                 )
             }
 
-            CallEvent::SetMuted { muted } => {
-                if !matches!(self.state, CallState::Connecting | CallState::Active) {
-                    return Ok(Vec::new());
-                }
-                self.is_muted = muted;
-                Ok(vec![
-                    CallEffect::MuteChanged(muted),
-                    CallEffect::SendSignal(CallSignalCode::Conf),
-                ])
-            }
+            CallEvent::SetMuted { muted } => self.apply_media_toggle(
+                matches!(self.state, CallState::Connecting | CallState::Active),
+                |s| s.is_muted = muted,
+                CallEffect::MuteChanged(muted),
+                CallSignalCode::Conf,
+            ),
 
-            CallEvent::SetHeld { held } => {
-                if self.state != CallState::Active {
-                    return Ok(Vec::new());
-                }
-                self.is_held = held;
-                let sig = if held {
+            CallEvent::SetHeld { held } => self.apply_media_toggle(
+                self.state == CallState::Active,
+                |s| s.is_held = held,
+                CallEffect::HoldChanged(held),
+                if held {
                     CallSignalCode::HoldReq
                 } else {
                     CallSignalCode::UnholdReq
-                };
-                Ok(vec![
-                    CallEffect::HoldChanged(held),
-                    CallEffect::SendSignal(sig),
-                ])
-            }
+                },
+            ),
 
-            CallEvent::SetCameraEnabled { enabled } => {
-                if !matches!(self.state, CallState::Connecting | CallState::Active) {
-                    return Ok(Vec::new());
-                }
-                self.camera_enabled = enabled;
-                if enabled {
-                    self.is_video = true;
-                }
-                Ok(vec![
-                    CallEffect::CameraChanged(enabled),
-                    CallEffect::SendSignal(CallSignalCode::Conf),
-                ])
-            }
+            CallEvent::SetCameraEnabled { enabled } => self.apply_media_toggle(
+                matches!(self.state, CallState::Connecting | CallState::Active),
+                |s| {
+                    s.camera_enabled = enabled;
+                    if enabled {
+                        s.is_video = true;
+                    }
+                },
+                CallEffect::CameraChanged(enabled),
+                CallSignalCode::Conf,
+            ),
 
-            CallEvent::SetScreenShareEnabled { enabled } => {
-                if !matches!(self.state, CallState::Connecting | CallState::Active) {
-                    return Ok(Vec::new());
-                }
-                self.screen_sharing = enabled;
-                if enabled {
-                    self.is_video = true;
-                }
-                Ok(vec![
-                    CallEffect::ScreenShareChanged(enabled),
-                    CallEffect::SendSignal(CallSignalCode::Conf),
-                ])
-            }
+            CallEvent::SetScreenShareEnabled { enabled } => self.apply_media_toggle(
+                matches!(self.state, CallState::Connecting | CallState::Active),
+                |s| {
+                    s.screen_sharing = enabled;
+                    if enabled {
+                        s.is_video = true;
+                    }
+                },
+                CallEffect::ScreenShareChanged(enabled),
+                CallSignalCode::Conf,
+            ),
 
-            CallEvent::TeardownComplete => {
-                if self.state != CallState::Ending {
-                    return Ok(Vec::new());
-                }
-                let call_id = self.call_id.unwrap_or(0);
-                let reason = self.end_reason.unwrap_or(CallEndReason::Normal);
-                self.reset_to_idle();
-                let mut effects = Vec::with_capacity(3);
-                if reason != CallEndReason::HandledElsewhere {
-                    effects.push(CallEffect::SendSignal(CallSignalCode::LogEndCall));
-                }
-                effects.push(CallEffect::CallFinished { call_id, reason });
-                effects.push(CallEffect::StateChanged(CallState::Idle));
-                Ok(effects)
-            }
+            CallEvent::TeardownComplete => self.apply_teardown_complete(),
         }
+    }
+
+    fn apply_media_toggle(
+        &mut self,
+        allowed: bool,
+        update: impl FnOnce(&mut Self),
+        effect: CallEffect,
+        signal: CallSignalCode,
+    ) -> Result<Vec<CallEffect>> {
+        if !allowed {
+            return Ok(Vec::new());
+        }
+        update(self);
+        Ok(vec![effect, CallEffect::SendSignal(signal)])
     }
 
     fn begin_ending(

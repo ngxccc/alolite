@@ -1,4 +1,4 @@
-# Concurrency and locking standards
+# Concurrency locking standards
 
 The runtime model uses one UI thread (`apps/desktop` Tauri WebView) and one Tokio runtime owned by `CoreEngine` (`crates/alolite-core/src/core/`). Blocking work and SQLite queries run inside `CoreEngine` via `spawn_blocking`.
 
@@ -48,7 +48,7 @@ If a lock is unavoidable:
 - Keep the critical section free of I/O, logging, and allocation-heavy work.
 - Never acquire a second lock while holding one unless an ordering rule is documented.
 
-## 5. Lock ordering and deadlock prevention
+## 5. Lock ordering deadlock prevention
 
 When multiple resources must be locked:
 
@@ -66,7 +66,7 @@ When multiple resources must be locked:
 | History write | **Fail-open**   | Local cache loss must not drop a message.      |
 | Session/auth  | **Fail-closed** | Never continue with an expired credential.     |
 
-## 7. Timeouts and cancellation
+## 7. Timeout cancellation
 
 - Every network await has a timeout. Do not write unbounded `await` calls.
 - Long operations check a cancellation token or channel-closed state between units of work.

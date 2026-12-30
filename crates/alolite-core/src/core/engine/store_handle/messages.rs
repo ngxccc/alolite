@@ -524,7 +524,7 @@ impl StoreHandle {
         if self.is_in_memory() {
             return;
         }
-        let paths = self.snapshot_location().0;
+        let paths = self.paths_and_uin().0;
         let handle = self.clone();
         log_store_err(
             "reset_all_data join",

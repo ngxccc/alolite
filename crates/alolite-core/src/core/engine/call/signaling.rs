@@ -356,60 +356,11 @@ impl CallManager {
 
         let effects = match code {
             CallSignalCode::RequestCall => {
-                let is_video = signal.is_video_call();
-                let peer_id = signal
-                    .caller_id_str()
-                    .or_else(|| signal.callee_id_str())
-                    .unwrap_or_default();
-                if peer_id.is_empty() {
+                let Some(effs) = self.handle_incoming_request_call(call_id, signal, resolved_peer)
+                else {
                     return;
-                }
-                let sess_id = signal
-                    .sess_id_str()
-                    .unwrap_or_else(|| format!("sess-{call_id}"));
-                let srtp_mode = signal.parsed_extend_data().srtp_mode;
-                let relays = signal.relay_servers();
-                let p2p_cands = signal.p2p_candidates();
-                let srtp_key = signal.srtp_key_material();
-                let local_media_uid = signal.to_media_uid_u32();
-                let peer_media_uid = signal.from_media_uid_u32();
-                let (resolved_name, resolved_avatar) = resolved_peer
-                    .unwrap_or_else(|| (signal.peer_display_name(), signal.peer_avatar_url()));
-
-                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if g.is_ended_call(call_id) {
-                    alolite_common::logger::call_debug(&format!(
-                        "[DEBUG-call] ignored late 401 for ended call_id={call_id}"
-                    ));
-                    return;
-                }
-                let was_idle = g.session.state() == CallState::Idle;
-                let res = g.session.apply(CallEvent::IncomingInvite {
-                    call_id,
-                    sess_id,
-                    peer_id,
-                    srtp_mode,
-                });
-                match res {
-                    Ok(effs) => {
-                        if was_idle && g.session.state() == CallState::IncomingRinging {
-                            g.session.set_video(is_video);
-                            g.peer_camera_enabled = false;
-                            g.peer_name = resolved_name;
-                            g.peer_avatar = resolved_avatar;
-                            g.local_media_uid = local_media_uid;
-                            g.peer_media_uid = peer_media_uid;
-                            g.relay_servers = relays;
-                            g.selected_relay = None;
-                            g.public_p2p_addr = None;
-                            g.p2p_candidates = p2p_cands;
-                            g.srtp_key = srtp_key;
-                            g.started_at_ms = None;
-                        }
-                        effs
-                    }
-                    Err(_) => return,
-                }
+                };
+                effs
             }
             CallSignalCode::RingRing => {
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -417,30 +368,7 @@ impl CallManager {
                     .apply(CallEvent::PeerRingRing { call_id })
                     .unwrap_or_default()
             }
-            CallSignalCode::Answer => {
-                let accepted = signal.status_i64().unwrap_or(0) == 0;
-                let relays = signal.relay_servers();
-                let p2p_cands = signal.p2p_candidates();
-                let srtp_key = signal.srtp_key_material();
-                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if accepted {
-                    if !relays.is_empty() {
-                        g.relay_servers = relays;
-                    }
-                    if !p2p_cands.is_empty() {
-                        g.p2p_candidates = p2p_cands;
-                    }
-                    if srtp_key.is_some() {
-                        g.srtp_key = srtp_key;
-                    }
-                }
-                if !accepted || g.session.state() == CallState::IncomingRinging {
-                    g.remember_ended_call(call_id);
-                }
-                g.session
-                    .apply(CallEvent::PeerAnswered { call_id, accepted })
-                    .unwrap_or_default()
-            }
+            CallSignalCode::Answer => self.handle_answer_signal(call_id, &signal),
             CallSignalCode::Cancel => {
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 g.remember_ended_call(call_id);
@@ -459,61 +387,11 @@ impl CallManager {
                     .unwrap_or_default()
             }
             CallSignalCode::HoldReq | CallSignalCode::UnholdReq => {
-                let ack = {
-                    let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if g.session.call_id() == Some(call_id) {
-                        Some((
-                            g.session.peer_id().unwrap_or_default().to_string(),
-                            g.session.sess_id().unwrap_or_default().to_string(),
-                        ))
-                    } else {
-                        None
-                    }
-                };
-                if let Some((peer_id, sess_id)) = ack {
-                    let signaling = Arc::clone(&self.signaling);
-                    let hold = code == CallSignalCode::HoldReq;
-                    tokio::spawn(async move {
-                        if let Err(e) = signaling.ack_hold(hold, &peer_id, call_id, &sess_id).await
-                        {
-                            alolite_common::logger::log_error(
-                                "call::signal",
-                                &format!("hold/unhold ack failed: {e}"),
-                            );
-                        }
-                    });
-                }
+                self.handle_hold_signal(code, call_id);
                 return;
             }
             CallSignalCode::Conf => {
-                let peer_muted_upd = signal.peer_muted_update();
-                let peer_cam_upd = signal.peer_camera_update();
-                if peer_muted_upd.is_some() || peer_cam_upd.is_some() {
-                    let changed = {
-                        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if g.session.call_id() == Some(call_id) {
-                            let mut any = false;
-                            if let Some(peer_muted) = peer_muted_upd {
-                                if g.peer_muted != peer_muted {
-                                    g.peer_muted = peer_muted;
-                                    any = true;
-                                }
-                            }
-                            if let Some(peer_cam) = peer_cam_upd {
-                                if g.peer_camera_enabled != peer_cam {
-                                    g.peer_camera_enabled = peer_cam;
-                                    any = true;
-                                }
-                            }
-                            any
-                        } else {
-                            false
-                        }
-                    };
-                    if changed {
-                        self.emit_snapshot(None);
-                    }
-                }
+                self.handle_conf_signal(call_id, &signal);
                 return;
             }
             _ => return,
@@ -521,6 +399,149 @@ impl CallManager {
 
         if !effects.is_empty() {
             self.execute_call_effects(effects).await;
+        }
+    }
+
+    fn handle_incoming_request_call(
+        &self,
+        call_id: u32,
+        signal: CallSignalWireData,
+        resolved_peer: Option<(Option<String>, Option<String>)>,
+    ) -> Option<Vec<CallEffect>> {
+        let is_video = signal.is_video_call();
+        let peer_id = signal
+            .caller_id_str()
+            .or_else(|| signal.callee_id_str())
+            .unwrap_or_default();
+        if peer_id.is_empty() {
+            return None;
+        }
+        let sess_id = signal
+            .sess_id_str()
+            .unwrap_or_else(|| format!("sess-{call_id}"));
+        let srtp_mode = signal.parsed_extend_data().srtp_mode;
+        let relays = signal.relay_servers();
+        let p2p_cands = signal.p2p_candidates();
+        let srtp_key = signal.srtp_key_material();
+        let local_media_uid = signal.to_media_uid_u32();
+        let peer_media_uid = signal.from_media_uid_u32();
+        let (resolved_name, resolved_avatar) =
+            resolved_peer.unwrap_or_else(|| (signal.peer_display_name(), signal.peer_avatar_url()));
+
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_ended_call(call_id) {
+            alolite_common::logger::call_debug(&format!(
+                "[DEBUG-call] ignored late 401 for ended call_id={call_id}"
+            ));
+            return None;
+        }
+        let was_idle = g.session.state() == CallState::Idle;
+        let effs = g
+            .session
+            .apply(CallEvent::IncomingInvite {
+                call_id,
+                sess_id,
+                peer_id,
+                srtp_mode,
+            })
+            .ok()?;
+        if was_idle && g.session.state() == CallState::IncomingRinging {
+            g.session.set_video(is_video);
+            g.peer_camera_enabled = false;
+            g.peer_name = resolved_name;
+            g.peer_avatar = resolved_avatar;
+            g.local_media_uid = local_media_uid;
+            g.peer_media_uid = peer_media_uid;
+            g.relay_servers = relays;
+            g.selected_relay = None;
+            g.public_p2p_addr = None;
+            g.p2p_candidates = p2p_cands;
+            g.srtp_key = srtp_key;
+            g.started_at_ms = None;
+        }
+        Some(effs)
+    }
+
+    fn handle_answer_signal(&self, call_id: u32, signal: &CallSignalWireData) -> Vec<CallEffect> {
+        let accepted = signal.status_i64().unwrap_or(0) == 0;
+        let relays = signal.relay_servers();
+        let p2p_cands = signal.p2p_candidates();
+        let srtp_key = signal.srtp_key_material();
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if accepted {
+            if !relays.is_empty() {
+                g.relay_servers = relays;
+            }
+            if !p2p_cands.is_empty() {
+                g.p2p_candidates = p2p_cands;
+            }
+            if srtp_key.is_some() {
+                g.srtp_key = srtp_key;
+            }
+        }
+        if !accepted || g.session.state() == CallState::IncomingRinging {
+            g.remember_ended_call(call_id);
+        }
+        g.session
+            .apply(CallEvent::PeerAnswered { call_id, accepted })
+            .unwrap_or_default()
+    }
+
+    fn handle_hold_signal(self: &Arc<Self>, code: CallSignalCode, call_id: u32) {
+        let ack = {
+            let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if g.session.call_id() == Some(call_id) {
+                Some((
+                    g.session.peer_id().unwrap_or_default().to_string(),
+                    g.session.sess_id().unwrap_or_default().to_string(),
+                ))
+            } else {
+                None
+            }
+        };
+        if let Some((peer_id, sess_id)) = ack {
+            let signaling = Arc::clone(&self.signaling);
+            let hold = code == CallSignalCode::HoldReq;
+            tokio::spawn(async move {
+                if let Err(e) = signaling.ack_hold(hold, &peer_id, call_id, &sess_id).await {
+                    alolite_common::logger::log_error(
+                        "call::signal",
+                        &format!("hold/unhold ack failed: {e}"),
+                    );
+                }
+            });
+        }
+    }
+
+    fn handle_conf_signal(&self, call_id: u32, signal: &CallSignalWireData) {
+        let peer_muted_upd = signal.peer_muted_update();
+        let peer_cam_upd = signal.peer_camera_update();
+        if peer_muted_upd.is_none() && peer_cam_upd.is_none() {
+            return;
+        }
+        let changed = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if g.session.call_id() == Some(call_id) {
+                let mut any = false;
+                if let Some(peer_muted) = peer_muted_upd {
+                    if g.peer_muted != peer_muted {
+                        g.peer_muted = peer_muted;
+                        any = true;
+                    }
+                }
+                if let Some(peer_cam) = peer_cam_upd {
+                    if g.peer_camera_enabled != peer_cam {
+                        g.peer_camera_enabled = peer_cam;
+                        any = true;
+                    }
+                }
+                any
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.emit_snapshot(None);
         }
     }
 
@@ -590,36 +611,16 @@ impl CallManager {
                         needs_teardown_complete = true;
                     }
                     CallEffect::MuteChanged(muted) => {
-                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(ref handle) = g.media_handle {
-                            handle.send_cmd(MediaLoopCmd::SetMuted(muted));
-                        }
-                        drop(g);
-                        self.emit_snapshot(None);
+                        self.send_media_cmd_and_emit(MediaLoopCmd::SetMuted(muted));
                     }
                     CallEffect::HoldChanged(held) => {
-                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(ref handle) = g.media_handle {
-                            handle.send_cmd(MediaLoopCmd::SetHeld(held));
-                        }
-                        drop(g);
-                        self.emit_snapshot(None);
+                        self.send_media_cmd_and_emit(MediaLoopCmd::SetHeld(held));
                     }
                     CallEffect::CameraChanged(enabled) => {
-                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(ref handle) = g.media_handle {
-                            handle.send_cmd(MediaLoopCmd::SetCameraEnabled(enabled));
-                        }
-                        drop(g);
-                        self.emit_snapshot(None);
+                        self.send_media_cmd_and_emit(MediaLoopCmd::SetCameraEnabled(enabled));
                     }
                     CallEffect::ScreenShareChanged(enabled) => {
-                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(ref handle) = g.media_handle {
-                            handle.send_cmd(MediaLoopCmd::SetScreenShareEnabled(enabled));
-                        }
-                        drop(g);
-                        self.emit_snapshot(None);
+                        self.send_media_cmd_and_emit(MediaLoopCmd::SetScreenShareEnabled(enabled));
                     }
                     CallEffect::CallFinished { reason, .. } => {
                         finished_reason = Some(reason);
@@ -628,98 +629,111 @@ impl CallManager {
             }
 
             if needs_teardown_complete {
-                let (
-                    call_id,
-                    sess_id,
-                    peer_id,
-                    peer_name,
-                    is_outgoing,
-                    was_connected,
-                    duration_secs,
-                    teardown_effects,
-                ) = {
-                    let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    let cid = g.session.call_id().unwrap_or(0);
-                    let sid = g.session.sess_id().unwrap_or_default().to_string();
-                    let pid = g.session.peer_id().unwrap_or_default().to_string();
-                    let pname = g.peer_name.clone();
-                    let outgoing = g.session.direction() == Some(CallDirection::Outgoing);
-                    let connected = g.started_at_ms.is_some();
-                    let dur = g
-                        .started_at_ms
-                        .map(|st| (((now_ms() as i64) - st).max(0) / 1000) as u64)
-                        .unwrap_or(0);
-                    let effs = g
-                        .session
-                        .apply(CallEvent::TeardownComplete)
-                        .unwrap_or_default();
-                    g.remember_ended_call(cid);
-                    g.peer_muted = false;
-                    g.peer_camera_enabled = false;
-                    g.peer_name = None;
-                    g.peer_avatar = None;
-                    g.local_media_uid = None;
-                    g.peer_media_uid = None;
-                    g.relay_servers.clear();
-                    g.selected_relay = None;
-                    g.public_p2p_addr = None;
-                    g.p2p_candidates.clear();
-                    g.srtp_key = None;
-                    g.started_at_ms = None;
-                    (cid, sid, pid, pname, outgoing, connected, dur, effs)
-                };
-
-                let mut end_reason_for_idle = None;
-                for eff in teardown_effects {
-                    match eff {
-                        CallEffect::SendSignal(CallSignalCode::LogEndCall) => {
-                            if call_id != 0 && !peer_id.is_empty() {
-                                if let Err(err) = self
-                                    .signaling
-                                    .log_end_call(&peer_id, call_id, &sess_id, duration_secs)
-                                    .await
-                                {
-                                    alolite_common::logger::log_error(
-                                        "call::signal",
-                                        &format!("log_end_call failed (call_id={call_id}): {err}"),
-                                    );
-                                }
-                            }
-                        }
-                        CallEffect::CallFinished { reason, .. } => {
-                            end_reason_for_idle = Some(reason);
-                        }
-                        CallEffect::StateChanged(CallState::Idle) => {
-                            if call_id != 0
-                                && !peer_id.is_empty()
-                                && end_reason_for_idle != Some(CallEndReason::HandledElsewhere)
-                            {
-                                let reason = end_reason_for_idle.unwrap_or(CallEndReason::Normal);
-                                let msg = build_call_history_message(CallHistoryRecord {
-                                    call_id,
-                                    peer_id: &peer_id,
-                                    peer_name: peer_name.as_deref(),
-                                    is_outgoing,
-                                    was_connected,
-                                    duration_secs,
-                                    reason,
-                                    ts_ms: now_ms() as i64,
-                                });
-                                if let Some(ref store) = self.store {
-                                    store.persist_call_history(&peer_id, &msg).await;
-                                }
-                                self.sink.emit(CoreEvent::CallHistoryRecorded {
-                                    thread_id: peer_id.clone(),
-                                    msg,
-                                });
-                            }
-                            self.emit_snapshot(end_reason_for_idle);
-                        }
-                        _ => {}
-                    }
-                }
+                self.complete_call_teardown().await;
             }
         })
+    }
+
+    fn send_media_cmd_and_emit(&self, cmd: MediaLoopCmd) {
+        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref handle) = g.media_handle {
+            handle.send_cmd(cmd);
+        }
+        drop(g);
+        self.emit_snapshot(None);
+    }
+
+    async fn complete_call_teardown(&self) {
+        let (
+            call_id,
+            sess_id,
+            peer_id,
+            peer_name,
+            is_outgoing,
+            was_connected,
+            duration_secs,
+            teardown_effects,
+        ) = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let cid = g.session.call_id().unwrap_or(0);
+            let sid = g.session.sess_id().unwrap_or_default().to_string();
+            let pid = g.session.peer_id().unwrap_or_default().to_string();
+            let pname = g.peer_name.clone();
+            let outgoing = g.session.direction() == Some(CallDirection::Outgoing);
+            let connected = g.started_at_ms.is_some();
+            let dur = g
+                .started_at_ms
+                .map(|st| (((now_ms() as i64) - st).max(0) / 1000) as u64)
+                .unwrap_or(0);
+            let effs = g
+                .session
+                .apply(CallEvent::TeardownComplete)
+                .unwrap_or_default();
+            g.remember_ended_call(cid);
+            g.peer_muted = false;
+            g.peer_camera_enabled = false;
+            g.peer_name = None;
+            g.peer_avatar = None;
+            g.local_media_uid = None;
+            g.peer_media_uid = None;
+            g.relay_servers.clear();
+            g.selected_relay = None;
+            g.public_p2p_addr = None;
+            g.p2p_candidates.clear();
+            g.srtp_key = None;
+            g.started_at_ms = None;
+            (cid, sid, pid, pname, outgoing, connected, dur, effs)
+        };
+
+        let mut end_reason_for_idle = None;
+        for eff in teardown_effects {
+            match eff {
+                CallEffect::SendSignal(CallSignalCode::LogEndCall) => {
+                    if call_id != 0 && !peer_id.is_empty() {
+                        if let Err(err) = self
+                            .signaling
+                            .log_end_call(&peer_id, call_id, &sess_id, duration_secs)
+                            .await
+                        {
+                            alolite_common::logger::log_error(
+                                "call::signal",
+                                &format!("log_end_call failed (call_id={call_id}): {err}"),
+                            );
+                        }
+                    }
+                }
+                CallEffect::CallFinished { reason, .. } => {
+                    end_reason_for_idle = Some(reason);
+                }
+                CallEffect::StateChanged(CallState::Idle) => {
+                    if call_id != 0
+                        && !peer_id.is_empty()
+                        && end_reason_for_idle != Some(CallEndReason::HandledElsewhere)
+                    {
+                        let reason = end_reason_for_idle.unwrap_or(CallEndReason::Normal);
+                        let msg = build_call_history_message(CallHistoryRecord {
+                            call_id,
+                            peer_id: &peer_id,
+                            peer_name: peer_name.as_deref(),
+                            is_outgoing,
+                            was_connected,
+                            duration_secs,
+                            reason,
+                            ts_ms: now_ms() as i64,
+                        });
+                        if let Some(ref store) = self.store {
+                            store.persist_call_history(&peer_id, &msg).await;
+                        }
+                        self.sink.emit(CoreEvent::CallHistoryRecorded {
+                            thread_id: peer_id.clone(),
+                            msg,
+                        });
+                    }
+                    self.emit_snapshot(end_reason_for_idle);
+                }
+                _ => {}
+            }
+        }
     }
 
     async fn dispatch_outbound_signal(self: &Arc<Self>, sig: CallSignalCode) {

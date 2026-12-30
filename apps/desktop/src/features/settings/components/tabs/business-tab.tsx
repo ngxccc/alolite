@@ -1,28 +1,29 @@
 import { useEffect, useState } from "react";
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
-import { Input } from "@/shared/ui/input";
-import { Label } from "@/shared/ui/label";
-import { Switch } from "@/shared/ui/switch";
-import { Textarea } from "@/shared/ui/textarea";
 import {
   useAuthStore,
   useBusinessStore,
   useUIStore,
-  createCatalog,
-  createProduct,
-  deleteCatalog,
-  deleteProducts,
   fetchBizAccount,
   listCatalogs,
   listProducts,
 } from "@/stores";
 import { cn } from "cn";
-import { SectionHeading, SettingCard, SettingsSubView } from "../primitives";
+import { SectionHeading, SettingCard } from "../primitives";
 import type { ProductCatalogItem, ServerAutoReplyRule } from "@/shared/types/ipc.generated";
 import type { SettingsTabProps } from "../types";
+import {
+  CatalogSection,
+  CreateCatalogSubView,
+  CreateProductSubView,
+} from "./business/catalog-section";
+import {
+  ServerAutoReplySection,
+  ServerAutoReplySubView,
+} from "./business/server-autoreply-section";
 
 const EMPTY_PRODUCTS: ProductCatalogItem[] = [];
 
@@ -45,18 +46,7 @@ export function BusinessTab(_props: SettingsTabProps) {
   const [activeSubView, setActiveSubView] = useState<"catalog" | "product" | "server-rule" | null>(
     null,
   );
-
-  // Catalog form state
-  const [newCatalogName, setNewCatalogName] = useState("");
-
-  // Product form state
-  const [newProductName, setNewProductName] = useState("");
-  const [newProductPrice, setNewProductPrice] = useState("");
-  const [newProductDesc, setNewProductDesc] = useState("");
-
-  // Server auto-reply form state
   const [editingServerRule, setEditingServerRule] = useState<ServerAutoReplyRule | null>(null);
-  const [serverRuleContent, setServerRuleContent] = useState("");
 
   useEffect(() => {
     void listCatalogs().catch((err) =>
@@ -89,236 +79,34 @@ export function BusinessTab(_props: SettingsTabProps) {
     }
   };
 
-  const handleCreateCatalog = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = newCatalogName.trim();
-    if (!name || busy) return;
-    setBusy(true);
-    try {
-      await createCatalog(name);
-      setNewCatalogName("");
-      setActiveSubView(null);
-      showToast("Đã tạo danh mục mới", "success");
-    } catch (err) {
-      showToast(`Không thể tạo danh mục: ${formatIpcError(err)}`, "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCreateProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedCatalogId || !newProductName.trim() || busy) return;
-    setBusy(true);
-    try {
-      await createProduct({
-        catalog_id: selectedCatalogId,
-        product_name: newProductName.trim(),
-        price: newProductPrice.trim(),
-        description: newProductDesc.trim(),
-        currency_unit: null,
-        product_photos: [],
-      });
-      setNewProductName("");
-      setNewProductPrice("");
-      setNewProductDesc("");
-      setActiveSubView(null);
-      showToast("Đã thêm sản phẩm", "success");
-    } catch (err) {
-      showToast(`Không thể thêm sản phẩm: ${formatIpcError(err)}`, "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openCreateServerRule = () => {
-    setEditingServerRule(null);
-    setServerRuleContent("");
-    setActiveSubView("server-rule");
-  };
-
-  const openEditServerRule = (rule: ServerAutoReplyRule) => {
-    setEditingServerRule(rule);
-    setServerRuleContent(rule.content);
-    setActiveSubView("server-rule");
-  };
-
-  const handleSubmitServerAutoReply = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const content = serverRuleContent.trim();
-    if (!content || busy) return;
-    setBusy(true);
-    try {
-      if (editingServerRule) {
-        await getIpcClient().updateServerAutoReplyRule(editingServerRule.id, {
-          enable: editingServerRule.enable,
-          content,
-          start_time: editingServerRule.start_time,
-          end_time: editingServerRule.end_time,
-          recurrence: editingServerRule.recurrence,
-          scope: editingServerRule.scope,
-          uids: editingServerRule.uids,
-        });
-        showToast("Đã cập nhật quy tắc trả lời tự động", "success");
-      } else {
-        await getIpcClient().createServerAutoReplyRule({
-          enable: true,
-          content,
-          start_time: 0,
-          end_time: 0,
-          recurrence: [],
-          scope: "everyone",
-          uids: [],
-        });
-        showToast("Đã tạo quy tắc trả lời tự động", "success");
-      }
-      setActiveSubView(null);
-      setEditingServerRule(null);
-      setServerRuleContent("");
-    } catch (err) {
-      showToast(
-        `${editingServerRule ? "Không thể cập nhật" : "Không thể tạo"} quy tắc: ${formatIpcError(err)}`,
-        "error",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
   if (activeSubView === "catalog") {
     return (
-      <SettingsSubView
-        title="Tạo danh mục sản phẩm"
-        description="Nhập tên danh mục mới cho cửa hàng zBusiness."
-        backLabel="zBusiness"
-        onBack={() => setActiveSubView(null)}
-      >
-        <form onSubmit={(e) => void handleCreateCatalog(e)} className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="biz-catalog-name">Tên danh mục</Label>
-            <Input
-              id="biz-catalog-name"
-              autoFocus
-              value={newCatalogName}
-              onChange={(e) => setNewCatalogName(e.target.value)}
-              placeholder="vd. Sản phẩm nổi bật"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setActiveSubView(null)}
-            >
-              Hủy
-            </Button>
-            <Button type="submit" disabled={busy || !newCatalogName.trim()}>
-              Tạo danh mục
-            </Button>
-          </div>
-        </form>
-      </SettingsSubView>
+      <CreateCatalogSubView busy={busy} setBusy={setBusy} onBack={() => setActiveSubView(null)} />
     );
   }
 
-  if (activeSubView === "product") {
+  if (activeSubView === "product" && selectedCatalogId) {
     return (
-      <SettingsSubView
-        title="Thêm sản phẩm"
-        description="Thêm sản phẩm mới vào danh mục đang chọn trên zBusiness."
-        backLabel="zBusiness"
+      <CreateProductSubView
+        catalogId={selectedCatalogId}
+        busy={busy}
+        setBusy={setBusy}
         onBack={() => setActiveSubView(null)}
-      >
-        <form onSubmit={(e) => void handleCreateProduct(e)} className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="biz-product-name">Tên sản phẩm</Label>
-            <Input
-              id="biz-product-name"
-              autoFocus
-              value={newProductName}
-              onChange={(e) => setNewProductName(e.target.value)}
-              placeholder="Nhập tên sản phẩm…"
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="biz-product-price">Giá bán</Label>
-            <Input
-              id="biz-product-price"
-              value={newProductPrice}
-              onChange={(e) => setNewProductPrice(e.target.value)}
-              placeholder="vd. 150000 (để trống nếu Liên hệ)"
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="biz-product-desc">Mô tả ngắn</Label>
-            <Textarea
-              id="biz-product-desc"
-              rows={4}
-              value={newProductDesc}
-              onChange={(e) => setNewProductDesc(e.target.value)}
-              placeholder="Thông tin ngắn gọn về sản phẩm…"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setActiveSubView(null)}
-            >
-              Hủy
-            </Button>
-            <Button type="submit" disabled={busy || !newProductName.trim()}>
-              Thêm sản phẩm
-            </Button>
-          </div>
-        </form>
-      </SettingsSubView>
+      />
     );
   }
 
   if (activeSubView === "server-rule") {
     return (
-      <SettingsSubView
-        title={editingServerRule ? "Sửa quy tắc trả lời tự động" : "Thêm quy tắc trả lời tự động"}
-        description="Tin nhắn sẽ được máy chủ Zalo Business tự động gửi lại cho khách hàng."
-        backLabel="zBusiness"
+      <ServerAutoReplySubView
+        editingRule={editingServerRule}
+        busy={busy}
+        setBusy={setBusy}
         onBack={() => {
           setActiveSubView(null);
           setEditingServerRule(null);
         }}
-      >
-        <form onSubmit={(e) => void handleSubmitServerAutoReply(e)} className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="biz-autoreply-content">Nội dung trả lời</Label>
-            <Textarea
-              id="biz-autoreply-content"
-              autoFocus
-              rows={4}
-              value={serverRuleContent}
-              onChange={(e) => setServerRuleContent(e.target.value)}
-              placeholder="Nhập nội dung trả lời tự động…"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                setActiveSubView(null);
-                setEditingServerRule(null);
-              }}
-            >
-              Hủy
-            </Button>
-            <Button type="submit" disabled={busy || !serverRuleContent.trim()}>
-              {editingServerRule ? "Lưu thay đổi" : "Thêm quy tắc"}
-            </Button>
-          </div>
-        </form>
-      </SettingsSubView>
+      />
     );
   }
 
@@ -371,235 +159,30 @@ export function BusinessTab(_props: SettingsTabProps) {
         </div>
       </SettingCard>
 
-      <SectionHeading
-        description="Quản lý danh mục và sản phẩm hiển thị trên hồ sơ doanh nghiệp."
-        action={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              setNewCatalogName("");
-              setActiveSubView("catalog");
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Tạo danh mục
-          </Button>
-        }
-      >
-        Danh mục &amp; Sản phẩm
-      </SectionHeading>
-      <SettingCard>
-        <div className="flex flex-wrap items-center gap-1.5 px-4 py-3">
-          {catalogs.length === 0 ? (
-            <span className="text-xs text-muted-foreground">Chưa có danh mục sản phẩm nào.</span>
-          ) : (
-            catalogs.map((cat) => (
-              <div key={cat.id} className="inline-flex items-center gap-0.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={selectedCatalogId === cat.id ? "default" : "outline"}
-                  onClick={() => setSelectedCatalogId(cat.id)}
-                  className="tabular-nums"
-                >
-                  {cat.name} ({cat.total_product})
-                </Button>
-                {!cat.is_default ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={busy}
-                    aria-label={`Xóa danh mục ${cat.name}`}
-                    className="text-muted-foreground hover:text-destructive"
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await deleteCatalog(cat.id);
-                        showToast("Đã xóa danh mục", "success");
-                      } catch (err) {
-                        showToast(`Không thể xóa danh mục: ${formatIpcError(err)}`, "error");
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                ) : null}
-              </div>
-            ))
-          )}
-        </div>
+      <CatalogSection
+        catalogs={catalogs}
+        selectedCatalogId={selectedCatalogId}
+        activeProducts={activeProducts}
+        busy={busy}
+        setBusy={setBusy}
+        onSelectCatalog={setSelectedCatalogId}
+        onOpenCreateCatalog={() => setActiveSubView("catalog")}
+        onOpenCreateProduct={() => setActiveSubView("product")}
+      />
 
-        {selectedCatalogId ? (
-          <div className="border-t border-border">
-            <div className="flex items-center justify-between gap-2 px-4 py-2.5">
-              <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                Sản phẩm trong danh mục ({activeProducts.length})
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  setNewProductName("");
-                  setNewProductPrice("");
-                  setNewProductDesc("");
-                  setActiveSubView("product");
-                }}
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                Thêm sản phẩm
-              </Button>
-            </div>
-            {activeProducts.length === 0 ? (
-              <div className="px-4 pb-3 text-xs text-muted-foreground">
-                Chưa có sản phẩm nào trong danh mục này.
-              </div>
-            ) : (
-              <div className="divide-y divide-border border-t border-border">
-                {activeProducts.map((prod) => (
-                  <div
-                    key={prod.product_id}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-foreground">
-                        {prod.product_name}
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground tabular-nums">
-                        {prod.price ? `${prod.price} ${prod.currency_unit || "₫"}` : "Liên hệ"}
-                        {prod.description ? ` · ${prod.description}` : ""}
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      disabled={busy}
-                      aria-label={`Xóa sản phẩm ${prod.product_name}`}
-                      className="shrink-0 text-muted-foreground hover:text-destructive"
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await deleteProducts(selectedCatalogId, [prod.product_id]);
-                          showToast("Đã xóa sản phẩm", "success");
-                        } catch (err) {
-                          showToast(`Không thể xóa sản phẩm: ${formatIpcError(err)}`, "error");
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : null}
-      </SettingCard>
-
-      <SectionHeading
-        description="Quy tắc tự động trả lời lưu trên máy chủ Zalo Business."
-        action={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={openCreateServerRule}
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Thêm
-          </Button>
-        }
-      >
-        Trả lời tự động máy chủ
-      </SectionHeading>
-      <SettingCard>
-        {serverAutoReplyRules.length === 0 ? (
-          <div className="px-4 py-4 text-xs text-muted-foreground">
-            Chưa có tin nhắn trả lời tự động nào trên máy chủ.
-          </div>
-        ) : (
-          <div className="divide-y divide-border">
-            {serverAutoReplyRules.map((rule) => (
-              <div key={rule.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <Switch
-                    checked={rule.enable}
-                    disabled={busy}
-                    aria-label={`Bật hoặc tắt quy tắc trả lời tự động ${rule.id}`}
-                    onCheckedChange={async (checked) => {
-                      setBusy(true);
-                      try {
-                        await getIpcClient().updateServerAutoReplyRule(rule.id, {
-                          enable: checked,
-                          content: rule.content,
-                          start_time: rule.start_time,
-                          end_time: rule.end_time,
-                          recurrence: rule.recurrence,
-                          scope: rule.scope,
-                          uids: rule.uids,
-                        });
-                      } catch (err) {
-                        showToast(`Không thể cập nhật quy tắc: ${formatIpcError(err)}`, "error");
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  />
-                  <span
-                    className={cn("truncate text-sm text-foreground", !rule.enable && "opacity-55")}
-                  >
-                    {rule.content}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={busy}
-                    aria-label={`Sửa quy tắc trả lời tự động ${rule.id}`}
-                    onClick={() => openEditServerRule(rule)}
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={busy}
-                    aria-label={`Xóa quy tắc trả lời tự động ${rule.id}`}
-                    className="text-muted-foreground hover:text-destructive"
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await getIpcClient().deleteServerAutoReplyRule(rule.id);
-                        showToast("Đã xóa quy tắc trả lời tự động", "success");
-                      } catch (err) {
-                        showToast(`Không thể xóa quy tắc: ${formatIpcError(err)}`, "error");
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </SettingCard>
+      <ServerAutoReplySection
+        rules={serverAutoReplyRules}
+        busy={busy}
+        setBusy={setBusy}
+        onOpenCreate={() => {
+          setEditingServerRule(null);
+          setActiveSubView("server-rule");
+        }}
+        onOpenEdit={(rule) => {
+          setEditingServerRule(rule);
+          setActiveSubView("server-rule");
+        }}
+      />
     </>
   );
 }
