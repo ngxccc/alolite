@@ -1,6 +1,7 @@
 //! Pure ZRTC 1-1 audio call protocol (`INV-5`: zero `rusqlite`/audio-device imports).
 //! Enforces `INV-7` (single active `CallSession`) and `INV-8` (`srtpMode: 1` + redacted `Debug`).
 
+pub mod group;
 pub mod p2p;
 pub mod session;
 pub mod signaling;

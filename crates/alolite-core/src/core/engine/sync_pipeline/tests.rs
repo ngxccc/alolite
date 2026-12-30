@@ -960,6 +960,10 @@ async fn ingest_ws_event_propagates_has_alias_sync_flag() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "multi-phase sync pipeline concurrency and monotonicity integration test"
+)]
 async fn refresh_threads_releases_cursor_gate_before_slow_catchup_and_preserves_monotonic_poll_and_ws_threads(
 ) {
     use std::sync::Arc;

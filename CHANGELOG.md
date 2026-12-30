@@ -3,6 +3,75 @@
 Generated at release time from merged pull requests, by `bun run release`.
 Do not edit by hand; the sections come from the same generator as the GitHub release.
 
+## 0.7.0 - 2026-12-29
+
+<!-- Release notes generated using configuration in .github/release.yml at f17123ed7d88f22fb5d02d621f5e5fcf7b0695b5 -->
+
+## What's Changed
+
+### Features
+
+- feat(desktop): add optional Tracy profiler feature by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/459
+- feat(core): implement screen-sharing capture (XDG Portal, X11, Windows) and state machine by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/262
+- feat(tracy): add audio backend, neteq, limiter, and leveler spans by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/471
+- feat(desktop): add Linux XDG and Windows Run autostart helpers (#336) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/469
+- feat(storage): add storage usage breakdown and cache cleaner helpers (#334) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/472
+- feat(perf): add scripts/bench-desktop.sh benchmark helper (#467) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/473
+- feat(call): group voice/video call scaffolding (signaling, srtpNoSeq, mixer, UI) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/458
+- feat(core,protocol,call): support group SFU screen-share signaling by @ngxccc in https://github.com/ngxccc/alolite/pull/553
+- feat(perf): add x86-64 v2/v3 profiles and VAAPI probe helper by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/543
+- feat(packaging): emit x86-64-v2 and x86-64-v3 Linux release artifacts by @ngxccc in https://github.com/ngxccc/alolite/pull/555
+- feat(media): add Linux VAAPI H.264 encoder and decoder with fallback by @ngxccc in https://github.com/ngxccc/alolite/pull/556
+- feat(media): add adaptive software video preset controller by @ngxccc in https://github.com/ngxccc/alolite/pull/557
+- feat(call): add native PipeWire audio backend with PulseAudio fallback by @ngxccc in https://github.com/ngxccc/alolite/pull/559
+- feat(call): wire group SFU runtime, mixer, and live UI state by @ngxccc in https://github.com/ngxccc/alolite/pull/560
+- feat(call): wire Opus decoding, CoreCommand, and WS dispatch by @ngxccc in https://github.com/ngxccc/alolite/pull/561
+
+### Bug Fixes
+
+- fix(call,ui): close native PiP window on ending phase (#454) by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/455
+- fix(call): detect incoming video calls from extendData by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/456
+- fix(ci): fail closed when git diff fails in pr-feat-e2e-gate by @ngxccc in https://github.com/ngxccc/alolite/pull/554
+
+### Performance
+
+- perf(ui,linux): fix image viewer zoom/pan lag and re-enable DMA-BUF by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/475
+- perf(desktop): lazy-load conditional views, group icons, drop latin-ext by @ngxccc in https://github.com/ngxccc/alolite/pull/565
+
+### Refactors
+
+- refactor(protocol): split call signaling into modular submodules by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/457
+- refactor(storage): extract messages unit tests into messages_tests.rs by @Ming2k8-Coder in https://github.com/ngxccc/alolite/pull/463
+- refactor(common-storage): split logger module and sync_ingest helper by @ngxccc in https://github.com/ngxccc/alolite/pull/487
+- refactor(protocol-media): split oversized files and long functions (Stack 2/5) by @ngxccc in https://github.com/ngxccc/alolite/pull/491
+- refactor(core-mcp): split oversized core engine files and long functions (3/5) by @ngxccc in https://github.com/ngxccc/alolite/pull/498
+- refactor(desktop): split oversized UI files and desktop functions (#482 stack 4/5) by @ngxccc in https://github.com/ngxccc/alolite/pull/508
+- refactor(workspace): split five near-ceiling files below 850 lines by @ngxccc in https://github.com/ngxccc/alolite/pull/521
+- refactor(protocol): rename legacy_emojis helper to active_emojis by @ngxccc in https://github.com/ngxccc/alolite/pull/564
+
+### Maintenance
+
+- chore(deps): upgrade workspace JS/TS and Rust dependencies to latest by @ngxccc in https://github.com/ngxccc/alolite/pull/461
+- chore(ci): enforce 1000-line file and 150-line clippy limits (stack 5/5) by @ngxccc in https://github.com/ngxccc/alolite/pull/515
+- ci(guardrails): enforce mandatory E2E coverage on feat PRs by @ngxccc in https://github.com/ngxccc/alolite/pull/548
+- ci(pr): enforce pull request title and template format check by @ngxccc in https://github.com/ngxccc/alolite/pull/549
+- ci(docs): enable shared engineered-skills docs-lint action by @ngxccc in https://github.com/ngxccc/alolite/pull/550
+- chore(harness): add full-app protocol capture and decode harness by @ngxccc in https://github.com/ngxccc/alolite/pull/552
+- ci(pr): add feat E2E checklist item and run E2E gate on PR edits by @ngxccc in https://github.com/ngxccc/alolite/pull/558
+- chore: remove legacy CLI aliases, updater fallback, and v1 shims by @ngxccc in https://github.com/ngxccc/alolite/pull/562
+- chore(storage): remove legacy_history_db and fail closed on empty UIN by @ngxccc in https://github.com/ngxccc/alolite/pull/563
+
+### Tests
+
+- test(desktop): add Tauri mock harness and chat UI E2E specs (Tier 2) by @ngxccc in https://github.com/ngxccc/alolite/pull/545
+- test(e2e): add opt-in live Zalo contract smoke suite and docs (Tier 3) by @ngxccc in https://github.com/ngxccc/alolite/pull/546
+
+### Other Changes
+
+- test(core): add hermetic CoreEngine E2E suite (Tier 1) by @ngxccc in https://github.com/ngxccc/alolite/pull/544
+
+**Full Changelog**: https://github.com/ngxccc/alolite/compare/v0.6.3...v0.7.0
+
 ## 0.6.3 - 2026-12-12
 
 <!-- Release notes generated using configuration in .github/release.yml at ab04e3248a45bb42cd4e488ba683baf7f645da05 -->

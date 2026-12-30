@@ -432,6 +432,10 @@ async fn group_mentions_route_to_mention_endpoint_and_attach_to_quote_and_link()
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Mock HTTP server end-to-end test covering both 1-on-1 and group delete payloads"
+)]
 async fn delete_message_for_me_sends_verified_1on1_and_group_payloads() {
     use std::io::{Read, Write};
     use std::net::TcpListener;

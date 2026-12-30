@@ -140,21 +140,20 @@ pub fn extract_conv_archives_from_entries(
     Ok((archives, fids, gids))
 }
 
-/// `INV-4`: message rows are deduplicated idempotently by `msg_id`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "ingests unpacked mobile backup archives with identity maps"
-)]
-pub fn commit_conv_archives_to_store(
-    store: &mut MessageStore,
-    cached_threads: &mut Vec<Thread>,
-    conv_archives: Vec<ConvArchive>,
+struct ArchiveIngestContext {
+    resolved_my_raw_uid: Option<i64>,
+    known_names: HashMap<String, String>,
+    stored_group_ids: HashSet<String>,
+    cached_group_ids: HashSet<String>,
+}
+
+fn build_archive_ingest_context(
+    store: &MessageStore,
+    cached_threads: &[Thread],
     fid_map: &HashMap<i64, String>,
-    gid_map: &HashMap<i64, String>,
     my_uid: &str,
-    my_name: &str,
     raw_uid: Option<i64>,
-) -> Result<usize> {
+) -> Result<ArchiveIngestContext> {
     let resolved_my_raw_uid = raw_uid.filter(|&u| u > 0).or_else(|| {
         (!my_uid.is_empty())
             .then(|| {
@@ -180,7 +179,7 @@ pub fn commit_conv_archives_to_store(
         }
     }
     let mut cached_group_ids: HashSet<String> = HashSet::new();
-    for t in cached_threads.iter() {
+    for t in cached_threads {
         if t.is_group && !t.id.is_empty() {
             cached_group_ids.insert(t.id.clone());
         }
@@ -192,117 +191,180 @@ pub fn commit_conv_archives_to_store(
         }
     }
 
+    Ok(ArchiveIngestContext {
+        resolved_my_raw_uid,
+        known_names,
+        stored_group_ids,
+        cached_group_ids,
+    })
+}
+
+fn resolve_archive_thread(
+    conv: &ConvArchive,
+    ctx: &ArchiveIngestContext,
+    fid_map: &HashMap<i64, String>,
+    gid_map: &HashMap<i64, String>,
+) -> Option<StoredThread> {
+    let is_group = conv.stem_gid.is_some();
+    let raw_tid = if is_group {
+        conv.stem_gid.and_then(|g| gid_map.get(&g)).cloned()?
+    } else {
+        conv.stem_fid.and_then(|f| fid_map.get(&f)).cloned()?
+    };
+
+    let clean_tid = strip_group_prefix(&raw_tid).to_string();
+    let g_prefixed = format!("g{clean_tid}");
+    let thread_id = if is_group && ctx.stored_group_ids.contains(&clean_tid) {
+        clean_tid.clone()
+    } else if is_group
+        && (ctx.stored_group_ids.contains(&g_prefixed)
+            || ctx.cached_group_ids.contains(&g_prefixed))
+    {
+        g_prefixed.clone()
+    } else {
+        raw_tid
+    };
+
+    let max_ts = conv.rows.iter().map(|r| r.ts).max().unwrap_or(0);
+    let name = ctx
+        .known_names
+        .get(&thread_id)
+        .or_else(|| is_group.then(|| ctx.known_names.get(&clean_tid)).flatten())
+        .or_else(|| is_group.then(|| ctx.known_names.get(&g_prefixed)).flatten())
+        .cloned()
+        .unwrap_or_else(|| {
+            if is_group {
+                format!("Nhóm {thread_id}")
+            } else {
+                format!("Người dùng {thread_id}")
+            }
+        });
+
+    Some(StoredThread {
+        thread_id,
+        name,
+        is_group,
+        last_ts: max_ts,
+    })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "maps a single archive message row using shared ingest context"
+)]
+fn build_archive_stored_message(
+    row: RawArchiveRow,
+    thread_id: &str,
+    is_group: bool,
+    ctx: &ArchiveIngestContext,
+    fid_map: &HashMap<i64, String>,
+    my_uid: &str,
+    my_name: &str,
+) -> Option<StoredMessage> {
+    let mapped_sender = fid_map.get(&row.sender_id_num).cloned();
+    let is_outgoing = row.sender_id_num == 0
+        || ctx.resolved_my_raw_uid == Some(row.sender_id_num)
+        || (!my_uid.is_empty() && mapped_sender.as_deref() == Some(my_uid));
+
+    let sender_id = if is_outgoing {
+        my_uid.to_string()
+    } else if let Some(ms) = mapped_sender {
+        ms
+    } else if is_group {
+        row.sender_id_num.to_string()
+    } else {
+        thread_id.to_string()
+    };
+
+    let sender_name = if is_outgoing {
+        my_name.to_string()
+    } else {
+        ctx.known_names.get(&sender_id).cloned().unwrap_or_default()
+    };
+
+    let msg_id = if row.glb_msg_id > 0 {
+        row.glb_msg_id.to_string()
+    } else {
+        row.cli_msg_id.to_string()
+    };
+    if msg_id.is_empty() || msg_id == "0" {
+        return None;
+    }
+
+    let (text, msg_type, mut raw_json) = build_synced_message_content(
+        row.msg_type_num,
+        row.content_opt.as_deref(),
+        row.bin_net_opt.as_deref(),
+        fid_map,
+    );
+    if text.is_empty() && raw_json.is_empty() {
+        return None;
+    }
+    if row.cli_msg_id > 0 {
+        if raw_json.is_empty() {
+            raw_json = serde_json::json!({
+                "client_message_id": row.cli_msg_id.to_string()
+            })
+            .to_string();
+        } else if let Ok(serde_json::Value::Object(mut map)) =
+            serde_json::from_str::<serde_json::Value>(&raw_json)
+        {
+            map.entry("client_message_id")
+                .or_insert_with(|| serde_json::json!(row.cli_msg_id.to_string()));
+            raw_json = serde_json::Value::Object(map).to_string();
+        }
+    }
+
+    Some(StoredMessage {
+        msg_id,
+        thread_id: thread_id.to_string(),
+        sender_id,
+        sender_name,
+        text,
+        msg_type,
+        ts: row.ts,
+        is_outgoing,
+        raw_json,
+        is_recalled: false,
+    })
+}
+
+/// `INV-4`: message rows are deduplicated idempotently by `msg_id`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "ingests unpacked mobile backup archives with identity maps"
+)]
+pub fn commit_conv_archives_to_store(
+    store: &mut MessageStore,
+    cached_threads: &mut Vec<Thread>,
+    conv_archives: Vec<ConvArchive>,
+    fid_map: &HashMap<i64, String>,
+    gid_map: &HashMap<i64, String>,
+    my_uid: &str,
+    my_name: &str,
+    raw_uid: Option<i64>,
+) -> Result<usize> {
+    let ctx = build_archive_ingest_context(store, cached_threads, fid_map, my_uid, raw_uid)?;
+
     let imported = store.with_immediate_tx(|store| {
         let mut imported = 0usize;
         for conv in conv_archives {
-            let is_group = conv.stem_gid.is_some();
-            let Some(raw_tid) = (if is_group {
-                conv.stem_gid.and_then(|g| gid_map.get(&g)).cloned()
-            } else {
-                conv.stem_fid.and_then(|f| fid_map.get(&f)).cloned()
-            }) else {
+            let Some(thread) = resolve_archive_thread(&conv, &ctx, fid_map, gid_map) else {
                 continue;
             };
+            store.upsert_thread(&thread)?;
 
-            let clean_tid = strip_group_prefix(&raw_tid).to_string();
-            let g_prefixed = format!("g{clean_tid}");
-            let thread_id = if is_group && stored_group_ids.contains(&clean_tid) {
-                clean_tid.clone()
-            } else if is_group
-                && (stored_group_ids.contains(&g_prefixed)
-                    || cached_group_ids.contains(&g_prefixed))
-            {
-                g_prefixed.clone()
-            } else {
-                raw_tid
-            };
-
-            let max_ts = conv.rows.iter().map(|r| r.ts).max().unwrap_or(0);
-            let thread_name = known_names
-                .get(&thread_id)
-                .or_else(|| is_group.then(|| known_names.get(&clean_tid)).flatten())
-                .or_else(|| is_group.then(|| known_names.get(&g_prefixed)).flatten())
-                .cloned()
-                .unwrap_or_else(|| {
-                    if is_group {
-                        format!("Nhóm {thread_id}")
-                    } else {
-                        format!("Người dùng {thread_id}")
-                    }
-                });
-            store.upsert_thread(&StoredThread {
-                thread_id: thread_id.clone(),
-                name: thread_name,
-                is_group,
-                last_ts: max_ts,
-            })?;
-
-            for r in conv.rows {
-                let mapped_sender = fid_map.get(&r.sender_id_num).cloned();
-                let is_outgoing = r.sender_id_num == 0
-                    || resolved_my_raw_uid == Some(r.sender_id_num)
-                    || (!my_uid.is_empty() && mapped_sender.as_deref() == Some(my_uid));
-
-                let sender_id = if is_outgoing {
-                    my_uid.to_string()
-                } else if let Some(ms) = mapped_sender {
-                    ms
-                } else if is_group {
-                    r.sender_id_num.to_string()
-                } else {
-                    thread_id.clone()
-                };
-
-                let sender_name = if is_outgoing {
-                    my_name.to_string()
-                } else {
-                    known_names.get(&sender_id).cloned().unwrap_or_default()
-                };
-
-                let msg_id = if r.glb_msg_id > 0 {
-                    r.glb_msg_id.to_string()
-                } else {
-                    r.cli_msg_id.to_string()
-                };
-                if msg_id.is_empty() || msg_id == "0" {
-                    continue;
-                }
-
-                let (text, msg_type, mut raw_json) = build_synced_message_content(
-                    r.msg_type_num,
-                    r.content_opt.as_deref(),
-                    r.bin_net_opt.as_deref(),
+            for row in conv.rows {
+                let Some(sm) = build_archive_stored_message(
+                    row,
+                    &thread.thread_id,
+                    thread.is_group,
+                    &ctx,
                     fid_map,
-                );
-                if text.is_empty() && raw_json.is_empty() {
+                    my_uid,
+                    my_name,
+                ) else {
                     continue;
-                }
-                if r.cli_msg_id > 0 {
-                    if raw_json.is_empty() {
-                        raw_json = serde_json::json!({
-                            "client_message_id": r.cli_msg_id.to_string()
-                        })
-                        .to_string();
-                    } else if let Ok(serde_json::Value::Object(mut map)) =
-                        serde_json::from_str::<serde_json::Value>(&raw_json)
-                    {
-                        map.entry("client_message_id")
-                            .or_insert_with(|| serde_json::json!(r.cli_msg_id.to_string()));
-                        raw_json = serde_json::Value::Object(map).to_string();
-                    }
-                }
-
-                let sm = StoredMessage {
-                    msg_id,
-                    thread_id: thread_id.clone(),
-                    sender_id,
-                    sender_name,
-                    text,
-                    msg_type,
-                    ts: r.ts,
-                    is_outgoing,
-                    raw_json,
-                    is_recalled: false,
                 };
                 if store.upsert_message(&sm)? {
                     imported += 1;
