@@ -30,7 +30,7 @@ body:
         2. 
         3. 
 
-        ### Environment & Error Codes
+        ### Environment
         - OS / Distro: Linux (Arch / Ubuntu 24.04 / Fedora 40)
         - Display Server: Wayland / X11
         - Version: v0.1.1
@@ -72,7 +72,7 @@ body:
   - type: checkboxes
     id: secrets
     attributes:
-      label: Compliance & Secret Redaction Check
+      label: Secret Redaction Compliance Check
       options:
         - label: "I confirm that no session tokens, cookies, passwords, IMEIs, phone numbers, or proprietary assets are included."
           required: true

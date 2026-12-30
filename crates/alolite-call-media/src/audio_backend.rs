@@ -587,102 +587,104 @@ mod pulse {
 
             Ok(Self { playback, capture })
         }
+    }
 
+    #[derive(Default)]
+    struct PaCollectState {
+        default_sink: Option<String>,
+        default_source: Option<String>,
+        sinks: Vec<(String, String)>,
+        sources: Vec<(String, String)>,
+    }
+
+    extern "C" fn on_pa_server_info(
+        _ctx: *mut PaContext,
+        info: *const PaServerInfoPrefix,
+        userdata: *mut c_void,
+    ) {
+        if info.is_null() || userdata.is_null() {
+            return;
+        }
+        // SAFETY: `info` and `userdata` are valid for the duration of the callback.
+        unsafe {
+            let state = &mut *(userdata.cast::<PaCollectState>());
+            if !(*info).default_sink_name.is_null() {
+                state.default_sink = Some(
+                    CStr::from_ptr((*info).default_sink_name)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            if !(*info).default_source_name.is_null() {
+                state.default_source = Some(
+                    CStr::from_ptr((*info).default_source_name)
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+    }
+
+    extern "C" fn on_pa_sink_info(
+        _ctx: *mut PaContext,
+        info: *const PaDeviceInfoPrefix,
+        eol: c_int,
+        userdata: *mut c_void,
+    ) {
+        if eol != 0 || info.is_null() || userdata.is_null() {
+            return;
+        }
+        // SAFETY: `info` and `userdata` are valid for the duration of the callback.
+        unsafe {
+            let state = &mut *(userdata.cast::<PaCollectState>());
+            if (*info).name.is_null() {
+                return;
+            }
+            let id = CStr::from_ptr((*info).name).to_string_lossy().into_owned();
+            let desc = if (*info).description.is_null() {
+                id.clone()
+            } else {
+                CStr::from_ptr((*info).description)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            state.sinks.push((id, desc));
+        }
+    }
+
+    extern "C" fn on_pa_source_info(
+        _ctx: *mut PaContext,
+        info: *const PaDeviceInfoPrefix,
+        eol: c_int,
+        userdata: *mut c_void,
+    ) {
+        if eol != 0 || info.is_null() || userdata.is_null() {
+            return;
+        }
+        // SAFETY: `info` and `userdata` are valid for the duration of the callback.
+        unsafe {
+            let state = &mut *(userdata.cast::<PaCollectState>());
+            if (*info).name.is_null() {
+                return;
+            }
+            let id = CStr::from_ptr((*info).name).to_string_lossy().into_owned();
+            // Exclude sink monitor virtual sources so only real microphones appear.
+            if id.ends_with(".monitor") {
+                return;
+            }
+            let desc = if (*info).description.is_null() {
+                id.clone()
+            } else {
+                CStr::from_ptr((*info).description)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            state.sources.push((id, desc));
+        }
+    }
+
+    impl PulseAudioBackend {
         pub fn list_devices() -> Result<AudioDeviceList> {
-            #[derive(Default)]
-            struct CollectState {
-                default_sink: Option<String>,
-                default_source: Option<String>,
-                sinks: Vec<(String, String)>,
-                sources: Vec<(String, String)>,
-            }
-
-            extern "C" fn on_server_info(
-                _ctx: *mut PaContext,
-                info: *const PaServerInfoPrefix,
-                userdata: *mut c_void,
-            ) {
-                if info.is_null() || userdata.is_null() {
-                    return;
-                }
-                // SAFETY: `info` and `userdata` are valid for the duration of the callback.
-                unsafe {
-                    let state = &mut *(userdata.cast::<CollectState>());
-                    if !(*info).default_sink_name.is_null() {
-                        state.default_sink = Some(
-                            CStr::from_ptr((*info).default_sink_name)
-                                .to_string_lossy()
-                                .into_owned(),
-                        );
-                    }
-                    if !(*info).default_source_name.is_null() {
-                        state.default_source = Some(
-                            CStr::from_ptr((*info).default_source_name)
-                                .to_string_lossy()
-                                .into_owned(),
-                        );
-                    }
-                }
-            }
-
-            extern "C" fn on_sink_info(
-                _ctx: *mut PaContext,
-                info: *const PaDeviceInfoPrefix,
-                eol: c_int,
-                userdata: *mut c_void,
-            ) {
-                if eol != 0 || info.is_null() || userdata.is_null() {
-                    return;
-                }
-                // SAFETY: `info` and `userdata` are valid for the duration of the callback.
-                unsafe {
-                    let state = &mut *(userdata.cast::<CollectState>());
-                    if (*info).name.is_null() {
-                        return;
-                    }
-                    let id = CStr::from_ptr((*info).name).to_string_lossy().into_owned();
-                    let desc = if (*info).description.is_null() {
-                        id.clone()
-                    } else {
-                        CStr::from_ptr((*info).description)
-                            .to_string_lossy()
-                            .into_owned()
-                    };
-                    state.sinks.push((id, desc));
-                }
-            }
-
-            extern "C" fn on_source_info(
-                _ctx: *mut PaContext,
-                info: *const PaDeviceInfoPrefix,
-                eol: c_int,
-                userdata: *mut c_void,
-            ) {
-                if eol != 0 || info.is_null() || userdata.is_null() {
-                    return;
-                }
-                // SAFETY: `info` and `userdata` are valid for the duration of the callback.
-                unsafe {
-                    let state = &mut *(userdata.cast::<CollectState>());
-                    if (*info).name.is_null() {
-                        return;
-                    }
-                    let id = CStr::from_ptr((*info).name).to_string_lossy().into_owned();
-                    // Exclude sink monitor virtual sources so only real microphones appear.
-                    if id.ends_with(".monitor") {
-                        return;
-                    }
-                    let desc = if (*info).description.is_null() {
-                        id.clone()
-                    } else {
-                        CStr::from_ptr((*info).description)
-                            .to_string_lossy()
-                            .into_owned()
-                    };
-                    state.sources.push((id, desc));
-                }
-            }
-
             // SAFETY: `pa_mainloop_new` returns an owned mainloop pointer or null.
             let mainloop = unsafe { pa_mainloop_new() };
             if mainloop.is_null() {
@@ -739,15 +741,15 @@ mod pulse {
                 anyhow::bail!("PulseAudio context did not become ready");
             }
 
-            let mut collect = CollectState::default();
-            let userdata = (&mut collect as *mut CollectState).cast::<c_void>();
+            let mut collect = PaCollectState::default();
+            let userdata = (&mut collect as *mut PaCollectState).cast::<c_void>();
 
             // SAFETY: `ctx` is ready and `collect` outlives all operations below.
             let ops = unsafe {
                 [
-                    pa_context_get_server_info(ctx, on_server_info, userdata),
-                    pa_context_get_sink_info_list(ctx, on_sink_info, userdata),
-                    pa_context_get_source_info_list(ctx, on_source_info, userdata),
+                    pa_context_get_server_info(ctx, on_pa_server_info, userdata),
+                    pa_context_get_sink_info_list(ctx, on_pa_sink_info, userdata),
+                    pa_context_get_source_info_list(ctx, on_pa_source_info, userdata),
                 ]
             };
 
@@ -892,11 +894,10 @@ mod pulse {
 pub use pulse::{PulseAudioBackend, PulseCapture, PulsePlayback};
 
 #[cfg(all(alolite_call_native, target_os = "linux"))]
-pub type NativeAudioBackend = PulseAudioBackend;
-#[cfg(all(alolite_call_native, target_os = "linux"))]
-pub type NativeCapture = PulseCapture;
-#[cfg(all(alolite_call_native, target_os = "linux"))]
-pub type NativePlayback = PulsePlayback;
+pub use crate::linux_audio::{
+    LinuxAudioBackend as NativeAudioBackend, LinuxCapture as NativeCapture,
+    LinuxPlayback as NativePlayback,
+};
 
 #[cfg(all(alolite_call_native, target_os = "windows"))]
 pub use super::winmm_audio::{

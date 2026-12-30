@@ -475,6 +475,14 @@ export interface BusinessState {
 }
 
 export type CallStateSnapshot = Extract<CoreEventDto, { type: "CallStateChanged" }>["payload"];
+export type GroupCallStateSnapshot = Extract<
+  CoreEventDto,
+  { type: "GroupCallStateChanged" }
+>["payload"];
+export type GroupScreenShareSnapshot = Extract<
+  CoreEventDto,
+  { type: "GroupScreenShareChanged" }
+>["payload"];
 
 export interface ContactsStoreState {
   contactsSubTab: ContactsSubTab;
@@ -632,4 +640,13 @@ export interface SettingsStoreState {
   loadAutoreplyRules: () => Promise<AutoReplyRule[]>;
   saveAutoreplyRules: (rules: AutoReplyRule[]) => Promise<void>;
   resetAccountSettings: () => void;
+}
+
+export interface GroupCallParticipant {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  muted?: boolean;
+  cameraOn?: boolean;
+  isSharingScreen?: boolean;
 }

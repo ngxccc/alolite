@@ -4,10 +4,72 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CpuProfile {
+    #[default]
+    Default,
+    LegacyV2,
+    ModernV3,
+}
+
+impl CpuProfile {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "default" | "release" | "baseline" => Ok(Self::Default),
+            "x86-64-v2" | "x86_64-v2" | "v2" | "legacy" | "release-legacy" => Ok(Self::LegacyV2),
+            "x86-64-v3" | "x86_64-v3" | "v3" | "modern" | "release-v3" => Ok(Self::ModernV3),
+            other => Err(format!(
+                "unknown profile `{other}` (expected one of: default, x86-64-v2, x86-64-v3)"
+            )),
+        }
+    }
+
+    pub const fn cargo_profile(self) -> &'static str {
+        match self {
+            Self::Default => "release",
+            Self::LegacyV2 => "release-legacy",
+            Self::ModernV3 => "release-v3",
+        }
+    }
+
+    pub const fn target_subdir(self) -> &'static str {
+        self.cargo_profile()
+    }
+
+    pub const fn rustflags_cpu(self) -> Option<&'static str> {
+        match self {
+            Self::Default => None,
+            Self::LegacyV2 => Some("-C target-cpu=x86-64-v2"),
+            Self::ModernV3 => Some("-C target-cpu=x86-64-v3"),
+        }
+    }
+
+    pub const fn artifact_suffix(self) -> &'static str {
+        match self {
+            Self::Default => "",
+            Self::LegacyV2 => "-v2",
+            Self::ModernV3 => "-v3",
+        }
+    }
+}
+
+pub fn merge_rustflags(existing: Option<&str>, extra: Option<&str>) -> Option<String> {
+    match (
+        existing.map(str::trim).filter(|s| !s.is_empty()),
+        extra.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(base), Some(add)) => Some(format!("{base} {add}")),
+        (Some(base), None) => Some(base.to_owned()),
+        (None, Some(add)) => Some(add.to_owned()),
+        (None, None) => None,
+    }
+}
+
 pub struct BuildContext {
     pub root: PathBuf,
     pub dist_dir: PathBuf,
     pub version: String,
+    pub profile: CpuProfile,
     pub target_release_dir: PathBuf,
 }
 
@@ -15,6 +77,7 @@ impl BuildContext {
     pub fn discover(
         version_override: Option<String>,
         dist_override: Option<PathBuf>,
+        profile: CpuProfile,
     ) -> Result<Self, String> {
         let root = workspace_root()?;
         let version = match version_override {
@@ -22,12 +85,13 @@ impl BuildContext {
             _ => read_workspace_version(&root.join("Cargo.toml"))?,
         };
         let dist_dir = dist_override.unwrap_or_else(|| root.join("dist"));
-        let target_release_dir = resolve_target_dir(&root).join("release");
+        let target_release_dir = resolve_target_dir(&root).join(profile.target_subdir());
 
         Ok(Self {
             root,
             dist_dir,
             version,
+            profile,
             target_release_dir,
         })
     }
@@ -142,12 +206,28 @@ pub fn ensure_release_binaries(ctx: &BuildContext, force_build: bool) -> Result<
         "bun run build (apps/desktop)",
     )?;
 
-    run_checked(
-        Command::new("cargo")
-            .args(["build", "--release", "--locked", "--bin", "alolite-desktop"])
-            .current_dir(&ctx.root),
-        "cargo build --release --locked",
-    )?;
+    let mut cargo_cmd = Command::new("cargo");
+    cargo_cmd
+        .args([
+            "build",
+            "--profile",
+            ctx.profile.cargo_profile(),
+            "--locked",
+            "--bin",
+            "alolite-desktop",
+        ])
+        .current_dir(&ctx.root);
+
+    let existing_flags = env::var("RUSTFLAGS").ok();
+    if let Some(flags) = merge_rustflags(existing_flags.as_deref(), ctx.profile.rustflags_cpu()) {
+        cargo_cmd.env("RUSTFLAGS", flags);
+    }
+
+    let label = format!(
+        "cargo build --profile {} --locked",
+        ctx.profile.cargo_profile()
+    );
+    run_checked(&mut cargo_cmd, &label)?;
 
     if command_exists("strip") {
         if let Err(err) = Command::new("strip").arg(&desktop).status() {

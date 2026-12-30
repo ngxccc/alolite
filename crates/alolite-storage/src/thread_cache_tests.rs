@@ -239,7 +239,7 @@ fn remove_cached_message_updates_summary_unread_and_clears_when_empty() {
 fn delete_message_does_not_resurrect_after_cache_reload_and_hydrate() {
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::new(dir.path());
-    let db_path = paths.account_history_db("111");
+    let db_path = paths.account_history_db("111").unwrap();
     alolite_common::data_dir::ensure_parent_dir(&db_path).unwrap();
 
     let thread = Thread {

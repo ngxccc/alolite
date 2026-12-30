@@ -134,18 +134,15 @@ impl MessageStore {
     pub const PRELOAD_MSGS: usize = 20;
 }
 
-/// Falls back to legacy `zalo_history.db` when `uin` is empty.
-pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> PathBuf {
-    if uin.is_empty() {
-        paths.legacy_history_db()
-    } else {
-        #[allow(
-            clippy::let_underscore_must_use,
-            reason = "best-effort accounts directory creation before path construction"
-        )]
-        let _ = std::fs::create_dir_all(paths.accounts_dir());
-        paths.account_history_db(uin)
-    }
+/// Returns the per-account encrypted history DB path, failing closed when `uin` is empty.
+pub fn db_path_for_account(paths: &AppPaths, uin: &str) -> anyhow::Result<PathBuf> {
+    let db_path = paths.account_history_db(uin)?;
+    #[allow(
+        clippy::let_underscore_must_use,
+        reason = "best-effort accounts directory creation before path construction"
+    )]
+    let _ = std::fs::create_dir_all(paths.accounts_dir());
+    Ok(db_path)
 }
 
 pub(crate) fn normalize_ts_ms(ts: i64) -> i64 {
@@ -507,7 +504,7 @@ pub fn stored_message_to_chat_message(sm: StoredMessage) -> ChatMessage {
             reply_to_text = cached.reply_to_text();
             let r_summaries = alolite_protocol::messaging::reactions::parse_reactions(&val);
             if !r_summaries.is_empty() {
-                reactions = alolite_protocol::messaging::reactions::legacy_emojis(&r_summaries);
+                reactions = alolite_protocol::messaging::reactions::active_emojis(&r_summaries);
             } else {
                 reactions = cached.reactions();
             }

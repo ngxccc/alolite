@@ -7,7 +7,7 @@ use crate::messaging::model::{
     CallOutcome, DeliveryState, MessageKind, UnreadPolicy, WireMessageRef,
 };
 use crate::messaging::reactions::{
-    legacy_emojis, merge_untracked_snapshot, parse_reactions, ReactionEvent,
+    active_emojis, merge_untracked_snapshot, parse_reactions, ReactionEvent,
     ReactionSnapshotProvenance, ReactionSummary, ReactionVersion,
 };
 
@@ -236,7 +236,7 @@ impl ChatMessage {
             && self.reaction_versions.is_empty()
         {
             self.reaction_summaries = incoming.reaction_summaries.clone();
-            self.reactions = legacy_emojis(&self.reaction_summaries);
+            self.reactions = active_emojis(&self.reaction_summaries);
             self.reaction_snapshot = incoming.reaction_snapshot;
         }
         if !self.reaction_authoritative_snapshot
@@ -280,7 +280,7 @@ impl ChatMessage {
             || incoming.reaction_snapshot
             || !incoming.reaction_versions.is_empty()
         {
-            self.reactions = legacy_emojis(&self.reaction_summaries);
+            self.reactions = active_emojis(&self.reaction_summaries);
         } else if self.reactions.is_empty()
             && self.reaction_versions.is_empty()
             && !self.reaction_snapshot
@@ -316,7 +316,7 @@ impl ChatMessage {
                 event,
                 self.reaction_authoritative_snapshot,
             );
-        self.reactions = legacy_emojis(&self.reaction_summaries);
+        self.reactions = active_emojis(&self.reaction_summaries);
         self.reaction_snapshot = true;
         changed
     }

@@ -1,4 +1,4 @@
-# Database and migration standards (SQLite / SQLCipher)
+# Database migration standards (SQLite / SQLCipher)
 
 Persistence is local SQLite encrypted at rest with bundled SQLCipher (`rusqlite` with `bundled-sqlcipher`), owned by `crates/alolite-core/src/storage/` (`db`, `migrations`, `models`, `messages`, `threads`, `hydration`, `pool`, `importer`, `sync_ingest`, `thread_cache`). There is no server database and `crates/alolite-core/src/protocol/` never imports `rusqlite`.
 
@@ -21,7 +21,7 @@ The current tables are `messages (msg_id, thread_id, sender_id, sender_name, tex
 
 ---
 
-## 2. Connection setup and encryption at rest
+## 2. Encrypted connection setup
 
 Every file-backed `MessageStore` connection MUST apply SQLCipher keying first, using the HKDF-SHA256 domain-separated `SqlCipherKey` derived from `MasterKeyStore` (`PRAGMA key = "x'<64-hex>'"`), verify decryption (`SELECT count(*) FROM sqlite_master`), enforce `0600` file permissions on Unix, and then apply:
 
@@ -103,7 +103,7 @@ Existing unencrypted `SQLite format 3` history databases are migrated under both
 2. Run `PRAGMA wal_checkpoint(TRUNCATE)` and abort if `busy != 0`.
 3. Export via `sqlcipher_export('encrypted')` into a `0600` `.tmp` file guarded by RAII cleanup, copy `user_version`, verify decryption + `user_version`, atomically rename over the original file, and remove stale `-wal`/`-shm` sidecars.
 
-### Expand and contract (SQLite adaptation)
+### Expand-contract pattern (SQLite adaptation)
 
 SQLite has limited `ALTER TABLE`; use the rebuild pattern:
 
@@ -119,7 +119,7 @@ If `user_version > CURRENT_SCHEMA_VERSION`, refuse to open or migrate the store 
 
 ---
 
-## 7. Data retention and privacy
+## 7. Data retention privacy
 
 - Local history is user data, so deletion (`Delete for me`) must execute a real `DELETE` rather than a soft delete unless the UI exposes a restore flow.
 - Opt-in local recall preservation (`is_recalled = 1`, schema `v8`) retains prior local content only when `AppSettings::preserve_recalled_messages` is enabled; when disabled, FTS5/MCP queries MUST exclude `is_recalled = 1` rows and new recalls overwrite original content.
