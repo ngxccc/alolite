@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   AccountPrivacyPatch,
@@ -27,6 +27,24 @@ export const callsAndPlatformIpc = {
     }),
   answerCall: (accept: boolean) => dispatchStrict({ type: "AnswerCall", payload: { accept } }),
   endCall: () => dispatchStrict({ type: "EndCall" }),
+  startGroupCall: (groupId: string, callId: number, memberIds: string[], isVideo = false) =>
+    dispatchStrict({
+      type: "StartGroupCall",
+      payload: {
+        group_id: groupId,
+        call_id: callId,
+        member_ids: memberIds,
+        is_video: isVideo,
+      },
+    }),
+  leaveGroupCall: (groupId: string, callId: number) =>
+    dispatchStrict({
+      type: "LeaveGroupCall",
+      payload: {
+        group_id: groupId,
+        call_id: callId,
+      },
+    }),
   setCallMuted: (muted: boolean) => dispatchStrict({ type: "SetCallMuted", payload: { muted } }),
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
   setCallCameraEnabled: (enabled: boolean) =>
@@ -137,4 +155,23 @@ export const callsAndPlatformIpc = {
     });
     return typeof res === "string" ? res : null;
   },
+  async pickSaveFile(options: {
+    defaultPath: string;
+    title?: string;
+    filterName: string;
+    extensions: string[];
+  }): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      throw new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite.");
+    }
+    const res = await saveDialog({
+      defaultPath: options.defaultPath,
+      title: options.title,
+      filters: [{ name: options.filterName, extensions: options.extensions }],
+    });
+    return typeof res === "string" ? res : null;
+  },
+  getAutostartEnabled: (): Promise<boolean> => call<boolean>("get_autostart_enabled"),
+  setAutostartEnabled: (enabled: boolean, startHidden: boolean): Promise<boolean> =>
+    call<boolean>("set_autostart_enabled", { enabled, startHidden }),
 };

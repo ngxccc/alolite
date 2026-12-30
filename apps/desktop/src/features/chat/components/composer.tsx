@@ -1,15 +1,5 @@
-import {
-  lazy,
-  Suspense,
-  type DragEvent,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type DragEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Extension } from "@tiptap/core";
-import { EditorState } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import { Placeholder } from "@tiptap/extension-placeholder";
@@ -26,8 +16,6 @@ import type { Thread } from "@/shared/types/ipc.generated";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
 import { Button } from "@/shared/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
-import { extractFirstUrl } from "@/shared/utils/text";
-import { matchStickerSuggestKeyword } from "@/features/chat/utils/sticker-suggest";
 import {
   triggerRegionScreenshot,
   useAuthStore,
@@ -42,14 +30,14 @@ import {
   toOutgoingMentions,
   type PendingComposerMention,
 } from "@/features/chat/utils/composer-mentions";
-import { CreatePollDialog } from "@/shared/components/create-poll-dialog";
-import { BankCardDialog } from "./bank-card-dialog";
-import { ContactCardDialog } from "./contact-card-dialog";
 import { MentionSuggestionsPopup } from "./mention-suggestions-popup";
 import { QuickMessageSuggestionsPopup } from "./quick-message-suggestions-popup";
 import { ComposerActionBar } from "./composer/composer-action-bar";
 import { ComposerContextBanners } from "./composer/composer-context-banners";
+import { ComposerDialogs } from "./composer/composer-dialogs";
 import { ComposerFormatToolbar } from "./composer/composer-format-toolbar";
+import { useComposerDrafts } from "./composer/use-composer-drafts";
+import { useComposerSuggestions } from "./composer/use-composer-suggestions";
 import { useComposerTriggers } from "./composer/use-composer-triggers";
 
 interface ComposerProps {
@@ -77,10 +65,6 @@ const ParagraphIndent = Extension.create({
   },
 });
 
-const AnnotationEditorModal = lazy(() =>
-  import("./annotation-editor-modal").then((m) => ({ default: m.AnnotationEditorModal })),
-);
-
 export function Composer({ thread }: ComposerProps) {
   const settings = useSettingsStore((s) => s.settings);
   const currentUserUin = useAuthStore((s) => s.uin);
@@ -94,12 +78,8 @@ export function Composer({ thread }: ComposerProps) {
   const screenshotCapturing = useChatStore((s) => s.screenshotCapturing);
   const annotationEditorOpen = useChatStore((s) => s.annotationEditorOpen);
   const setAnnotationEditorOpen = useChatStore((s) => s.setAnnotationEditorOpen);
-  const linkMetadataCache = useMediaCacheStore((s) => s.linkMetadataCache);
   const composerStickerSuggestions = useMediaCacheStore((s) => s.composerStickerSuggestions);
-  const stickerSuggestKeywords = useMediaCacheStore((s) => s.stickerSuggestKeywords);
-  const stickerSuggestMaxWords = useMediaCacheStore((s) => s.stickerSuggestMaxWords);
   const recordRecentSticker = usePickerCatalogStore((s) => s.recordRecentSticker);
-  const setComposerStickerSuggestions = useMediaCacheStore((s) => s.setComposerStickerSuggestions);
   const quickMessages = useBusinessStore((s) => s.quickMessages);
 
   const [initialDraft] = useState(() => useChatStore.getState().draftsByThread[thread.id]);
@@ -120,7 +100,6 @@ export function Composer({ thread }: ComposerProps) {
   const pasteHandlerRef = useRef<(event: globalThis.ClipboardEvent) => boolean>(() => false);
   const syncTriggersRef = useRef<((val: string, caret: number) => void) | null>(null);
   const lastTypingAt = useRef(0);
-  const lastSuggestedKeyword = useRef("");
 
   const isSendLocked =
     thread.is_group &&
@@ -213,99 +192,32 @@ export function Composer({ thread }: ComposerProps) {
     },
   });
 
-  const pendingDraftRef = useRef<{
-    threadId: string;
-    draft: Parameters<typeof upsertThreadDraft>[1];
-  } | null>(null);
-  const draftFlushTimerRef = useRef<number | null>(null);
-  const prevThreadIdRef = useRef(thread.id);
-
-  const flushPendingDraft = () => {
-    if (draftFlushTimerRef.current !== null) {
-      window.clearTimeout(draftFlushTimerRef.current);
-      draftFlushTimerRef.current = null;
-    }
-    const pending = pendingDraftRef.current;
-    if (!pending) return;
-    pendingDraftRef.current = null;
-    upsertThreadDraft(pending.threadId, pending.draft);
-  };
-
-  useLayoutEffect(() => {
-    if (prevThreadIdRef.current === thread.id) return;
-    prevThreadIdRef.current = thread.id;
-
-    // Persist any debounced draft for the previous thread before loading the next thread's draft.
-    flushPendingDraft();
-
-    const nextDraft = useChatStore.getState().draftsByThread[thread.id];
-    const nextText = nextDraft?.text ?? "";
-    const nextMentions = nextDraft?.pendingMentions ? [...nextDraft.pendingMentions] : [];
-
-    setDraftThreadId(thread.id);
-    setText(nextText);
-    setPendingMentions(nextMentions);
-    setDismissedLinkFor("");
-    setCreatePollOpen(false);
-    setBankCardOpen(false);
-    setContactCardOpen(false);
-    setStickerOpen(false);
-    lastTypingAt.current = 0;
-
-    if (!editor.isDestroyed) {
-      const nextDoc = editor.schema.nodeFromJSON(richTextToTiptapJson(nextText));
-      const freshState = EditorState.create({
-        doc: nextDoc,
-        plugins: editor.state.plugins,
-      });
-      editor.view.updateState(freshState);
-    }
-  }, [thread.id, editor]);
+  useComposerDrafts({
+    threadId: thread.id,
+    editor,
+    text,
+    pendingMentions,
+    replyingTo,
+    draftThreadId,
+    upsertThreadDraft,
+    setDraftThreadId,
+    setText,
+    setPendingMentions,
+    onThreadSwitched: () => {
+      setDismissedLinkFor("");
+      setCreatePollOpen(false);
+      setBankCardOpen(false);
+      setContactCardOpen(false);
+      setStickerOpen(false);
+      lastTypingAt.current = 0;
+    },
+  });
 
   useEffect(() => {
     if (!editor.isDestroyed) {
       editor.view.dom.setAttribute("aria-label", `Nhập tin nhắn tới ${thread.name || thread.id}`);
     }
   }, [editor, thread.id, thread.name]);
-
-  useEffect(() => {
-    const onBeforeUnload = () => flushPendingDraft();
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      flushPendingDraft();
-    };
-  }, [upsertThreadDraft]);
-
-  useEffect(() => {
-    if (draftThreadId !== thread.id) return;
-    if (draftFlushTimerRef.current !== null) {
-      window.clearTimeout(draftFlushTimerRef.current);
-      draftFlushTimerRef.current = null;
-    }
-
-    const nextDraft: Parameters<typeof upsertThreadDraft>[1] = {
-      text,
-      replyToId: replyingTo?.id ?? null,
-      replyTo: replyingTo,
-      pendingMentions,
-    };
-
-    if (!text.trim() && !replyingTo && pendingMentions.length === 0) {
-      pendingDraftRef.current = null;
-      upsertThreadDraft(thread.id, nextDraft);
-      return;
-    }
-
-    pendingDraftRef.current = { threadId: thread.id, draft: nextDraft };
-    draftFlushTimerRef.current = window.setTimeout(() => {
-      draftFlushTimerRef.current = null;
-      const pending = pendingDraftRef.current;
-      if (!pending) return;
-      pendingDraftRef.current = null;
-      upsertThreadDraft(pending.threadId, pending.draft);
-    }, 300);
-  }, [draftThreadId, thread.id, text, pendingMentions, replyingTo, upsertThreadDraft]);
 
   useEffect(() => {
     if (!replyingTo || isSendLocked) return;
@@ -316,57 +228,12 @@ export function Composer({ thread }: ComposerProps) {
     return () => cancelAnimationFrame(frameId);
   }, [replyingTo, isSendLocked]);
 
-  const firstUrl = extractFirstUrl(text);
-  const activeLinkUrl = firstUrl && firstUrl !== dismissedLinkFor ? firstUrl : null;
-  const linkPreview = activeLinkUrl ? linkMetadataCache[activeLinkUrl] : undefined;
-
-  useEffect(() => {
-    if (!firstUrl || linkMetadataCache[firstUrl]) return;
-    const t = window.setTimeout(() => {
-      void getIpcClient().parseLinkPreview(firstUrl);
-    }, 220);
-    return () => window.clearTimeout(t);
-  }, [firstUrl, linkMetadataCache]);
-
-  const stickerKeywordSet = useMemo(
-    () => new Set(stickerSuggestKeywords),
-    [stickerSuggestKeywords],
-  );
-
-  useEffect(() => {
-    lastSuggestedKeyword.current = "";
-    setComposerStickerSuggestions([]);
-  }, [thread.id, setComposerStickerSuggestions]);
-
-  useEffect(() => {
-    if (!settings?.suggest_stickers_while_typing) {
-      if (lastSuggestedKeyword.current) {
-        lastSuggestedKeyword.current = "";
-        setComposerStickerSuggestions([]);
-      }
-      return;
-    }
-    const matched = matchStickerSuggestKeyword(text, stickerKeywordSet, stickerSuggestMaxWords);
-    if (!matched) {
-      if (lastSuggestedKeyword.current) {
-        lastSuggestedKeyword.current = "";
-        setComposerStickerSuggestions([]);
-      }
-      return;
-    }
-    if (matched === lastSuggestedKeyword.current) return;
-    const t = window.setTimeout(() => {
-      lastSuggestedKeyword.current = matched;
-      void getIpcClient().suggestComposerStickers(matched);
-    }, 260);
-    return () => window.clearTimeout(t);
-  }, [
+  const { activeLinkUrl, linkPreview } = useComposerSuggestions({
+    threadId: thread.id,
     text,
-    settings?.suggest_stickers_while_typing,
-    stickerKeywordSet,
-    stickerSuggestMaxWords,
-    setComposerStickerSuggestions,
-  ]);
+    dismissedLinkFor,
+    suggestStickersWhileTyping: Boolean(settings?.suggest_stickers_while_typing),
+  });
 
   const sendNow = async () => {
     const clean = text.trim();
@@ -690,51 +557,23 @@ export function Composer({ thread }: ComposerProps) {
         />
       ) : null}
 
-      {annotationEditorOpen && pendingUpload && pendingUpload.previewUrl ? (
-        <Suspense fallback={null}>
-          <AnnotationEditorModal
-            open={annotationEditorOpen}
-            attachment={pendingUpload}
-            onConfirm={(next) => {
-              setPendingAttachment(next);
-              setAnnotationEditorOpen(false);
-            }}
-            onInsertOcrText={(extracted) => {
-              const hasText = text.trim().length > 0;
-              const payload = hasText ? `\n${extracted}` : extracted;
-              editor.chain().focus("end").insertContent(payload).run();
-              window.requestAnimationFrame(() => {
-                editor.commands.focus("end");
-              });
-            }}
-            onClose={() => setAnnotationEditorOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-
-      {thread.is_group ? (
-        <CreatePollDialog
-          open={createPollOpen}
-          onOpenChange={setCreatePollOpen}
-          groupId={thread.id}
-          groupName={thread.name}
-        />
-      ) : null}
-
-      <BankCardDialog
-        open={bankCardOpen}
-        onOpenChange={setBankCardOpen}
-        threadId={thread.id}
-        isGroup={thread.is_group}
-        threadName={thread.name || thread.id}
-      />
-
-      <ContactCardDialog
-        open={contactCardOpen}
-        onOpenChange={setContactCardOpen}
-        threadId={thread.id}
-        isGroup={thread.is_group}
-        threadName={thread.name || thread.id}
+      <ComposerDialogs
+        thread={thread}
+        editor={editor}
+        text={text}
+        annotationEditorOpen={annotationEditorOpen}
+        pendingUpload={pendingUpload}
+        createPollOpen={createPollOpen}
+        bankCardOpen={bankCardOpen}
+        contactCardOpen={contactCardOpen}
+        onConfirmAnnotation={(next) => {
+          setPendingAttachment(next);
+          setAnnotationEditorOpen(false);
+        }}
+        onCloseAnnotation={() => setAnnotationEditorOpen(false)}
+        onCreatePollOpenChange={setCreatePollOpen}
+        onBankCardOpenChange={setBankCardOpen}
+        onContactCardOpenChange={setContactCardOpen}
       />
     </div>
   );

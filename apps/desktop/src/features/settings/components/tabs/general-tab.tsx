@@ -1,10 +1,45 @@
+import { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
-import { getIpcClient } from "@/shared/api/ipc";
+import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
+import { useUIStore } from "@/stores";
 import { Button } from "@/shared/ui/button";
 import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../primitives";
 import type { SettingsTabProps } from "../types";
 
 export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
+  const showToast = useUIStore((s) => s.showToast);
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [autostartSaving, setAutostartSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getIpcClient()
+      .getAutostartEnabled()
+      .then((val) => {
+        if (active) setAutostartEnabled(Boolean(val));
+      })
+      .catch(() => {
+        if (active) setAutostartEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleAutostartChange = (next: boolean) => {
+    if (autostartSaving) return;
+    setAutostartSaving(true);
+    setAutostartEnabled(next);
+    void getIpcClient()
+      .setAutostartEnabled(next, true)
+      .then((val) => setAutostartEnabled(Boolean(val)))
+      .catch((err) => {
+        setAutostartEnabled(!next);
+        showToast(`Không thể cập nhật khởi động cùng hệ thống: ${formatIpcError(err)}`, "error");
+      })
+      .finally(() => setAutostartSaving(false));
+  };
+
   return (
     <>
       <SectionHeading>Thông báo</SectionHeading>
@@ -48,6 +83,14 @@ export function GeneralTab({ settings, updateSettings }: SettingsTabProps) {
           checked={settings.unload_webview_in_tray}
           disabled={!settings.minimize_to_tray}
           onChange={(v) => updateSettings({ unload_webview_in_tray: v })}
+        />
+        <RowDivider />
+        <SwitchRow
+          label="Khởi động cùng hệ thống"
+          desc="Tự động mở AloLite ở chế độ chạy nền khi đăng nhập vào máy tính."
+          checked={autostartEnabled}
+          disabled={autostartSaving}
+          onChange={handleAutostartChange}
         />
       </SettingCard>
 

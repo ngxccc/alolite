@@ -1,4 +1,4 @@
-# CI, release, and automation standards
+# CI release automation standards
 
 ## 1. Workflow ownership
 
@@ -18,7 +18,7 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 - Do not duplicate quality commands across workflows. `release.yml` and `build.yml` reuse `ci.yml` or focus on packaging and publishing.
 - Keep `name:` short and stable. Renaming a workflow or job renames its status check and breaks branch protection.
 
-## 2. Area and type labels
+## 2. PR labels
 
 - PR auto-labeling uses only the 4 top-level workspace labels (`area:core`, `area:ui`, `area:ci`, `area:docs`) via the `area` job in `labels.yml` and `.github/labeler.yml`.
 - Finer domain labels (`area:protocol`, `area:store`, `area:mcp`, `area:auth`, `area:chat`) remain available for manual issue triage.
@@ -37,11 +37,11 @@ Each workflow under `.github/workflows/` owns one responsibility. A check runs i
 
 - `build.yml` triggers on packaging, Tauri config, and manifest changes (`packaging/**`, `Cargo.toml`, `Cargo.lock`, `apps/desktop/package.json`).
 
-## 4. Required checks and branch protection
+## 4. Required branch protection checks
 
 Branch protection for `main` is repository configuration, not YAML. Require a pull request, require branches to be up to date, require conversation resolution, and leave force pushes and deletions disabled.
 
-- `CI / Rust Core & MCP`, `CI / Frontend Desktop UI`, `CI / Desktop Tauri Check`, `Security Scan / Trivy`, and `Security Scan / Cargo Deny` are the core required checks.
+- `CI / Rust Core MCP`, `CI / Frontend Desktop UI`, `CI / Desktop Tauri Check`, `Security Scan / Trivy`, and `Security Scan / Cargo Deny` are the core required checks.
 - Renaming a workflow or job invalidates its required check. Update branch protection in the same change window.
 
 ## 5. Release

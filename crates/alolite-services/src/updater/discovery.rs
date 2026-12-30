@@ -78,17 +78,6 @@ impl GitHubReleaseWireData {
     pub fn assets(&self) -> &[serde_json::Value] {
         self.assets.as_deref().unwrap_or_default()
     }
-
-    /// Distinguishes an absent `assets` key (legacy `latest.json`) from an empty array.
-    pub fn has_assets_key(&self) -> bool {
-        self.assets.is_some()
-    }
-
-    pub fn manifest_sha256(&self) -> Option<String> {
-        opt_str(self.sha256.as_ref())
-            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(|h| h.to_ascii_lowercase())
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -485,24 +474,6 @@ pub fn parse_github_release_value_with_method(
             best_size = asset.size();
             best_sha256 = asset.sha256();
         }
-    }
-
-    // Legacy single-asset `latest.json` fallback when `assets` array is absent
-    if best_url.is_none() && !release.has_assets_key() {
-        let fallback_name = match target_os {
-            "windows" => format!("alolite-{latest_ver}-setup-windows-x86_64.exe"),
-            "macos" => match target_arch {
-                "aarch64" => format!("alolite-{latest_ver}-macos-arm64.dmg"),
-                "x86_64" => format!("alolite-{latest_ver}-macos-x86_64.dmg"),
-                _ => format!("alolite-{latest_ver}-macos.dmg"),
-            },
-            _ => format!("alolite-{latest_ver}-x86_64.AppImage"),
-        };
-        best_url = Some(format!(
-            "https://github.com/{repo_slug}/releases/download/v{latest_ver}/{fallback_name}"
-        ));
-        best_name = Some(fallback_name);
-        best_sha256 = release.manifest_sha256();
     }
 
     GitHubReleaseMetadata {

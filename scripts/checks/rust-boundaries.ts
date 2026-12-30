@@ -710,6 +710,7 @@ export function checkAppPathsBoundary(repoRoot: string): ArchitectureViolation[]
       const rel = path.relative(repoRoot, filePath).replaceAll("\\", "/");
       const isDataDir =
         rel === "crates/alolite-common/src/data_dir.rs" ||
+        rel === "crates/alolite-common/src/data_dir/mod.rs" ||
         rel === "crates/alolite-core/src/common/data_dir.rs";
       violations.push(...evaluateAppPathsRules(rel, readFileSync(filePath, "utf8"), isDataDir));
     }

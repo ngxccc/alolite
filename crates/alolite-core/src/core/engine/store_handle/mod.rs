@@ -281,7 +281,13 @@ impl StoreHandle {
         if let Some(p) = &g.explicit_path {
             PathBuf::from(p)
         } else {
-            db_path_for_account(&g.paths, uin)
+            db_path_for_account(&g.paths, uin).unwrap_or_else(|err| {
+                alolite_common::logger::log_error(
+                    "core::store",
+                    &format!("db_path_for_uin: {err}"),
+                );
+                PathBuf::new()
+            })
         }
     }
 
@@ -290,7 +296,10 @@ impl StoreHandle {
         if let Some(p) = &g.explicit_path {
             PathBuf::from(p)
         } else {
-            db_path_for_account(&g.paths, &g.active_uin)
+            db_path_for_account(&g.paths, &g.active_uin).unwrap_or_else(|err| {
+                alolite_common::logger::log_error("core::store", &format!("active_db_path: {err}"));
+                PathBuf::new()
+            })
         }
     }
 
@@ -299,7 +308,13 @@ impl StoreHandle {
         let path = if let Some(p) = &g.explicit_path {
             PathBuf::from(p)
         } else {
-            db_path_for_account(&g.paths, &g.active_uin)
+            db_path_for_account(&g.paths, &g.active_uin).unwrap_or_else(|err| {
+                alolite_common::logger::log_error(
+                    "core::store",
+                    &format!("snapshot_location: {err}"),
+                );
+                PathBuf::new()
+            })
         };
         (g.paths.clone(), g.active_uin.clone(), path, g.epoch)
     }

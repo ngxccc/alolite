@@ -160,6 +160,24 @@ export const socialAndSettingsIpc = {
     }),
   exportCustomStickersTemplate: () => call<string>("export_custom_stickers_tpl"),
   exportDiagnosticReport: () => call<string>("export_diagnostic_report"),
+  getStorageUsage: () =>
+    call<{
+      database_bytes: number;
+      media_cache_bytes: number;
+      rendered_cache_bytes: number;
+      logs_bytes: number;
+    }>("get_storage_usage"),
+  clearStorageCache: () => call<number>("clear_storage_cache"),
+  exportChatHistory: (args: {
+    threadId?: string | null;
+    format: "json" | "csv" | "md";
+    destPath: string;
+  }) =>
+    call<number>("export_chat_history", {
+      threadId: args.threadId ?? null,
+      format: args.format,
+      destPath: args.destPath,
+    }),
   openDiagnosticsDir: () => dispatchStrict({ type: "OpenDiagnosticsDir" }),
   openLogsDir: () => dispatchStrict({ type: "OpenLogsDir" }),
   previewLogCleanup: (request: LogCleanupRequest) =>

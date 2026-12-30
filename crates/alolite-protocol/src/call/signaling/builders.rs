@@ -239,7 +239,7 @@ fn debug_json_shape(v: &Value) -> String {
     }
 }
 
-async fn get_voicecall(
+pub(in crate::call) async fn get_voicecall(
     session: &Session,
     spec: crate::registry::CommandSpec,
     mut params: Value,

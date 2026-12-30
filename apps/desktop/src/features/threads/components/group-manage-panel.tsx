@@ -17,6 +17,7 @@ import { Button } from "@/shared/ui/button";
 import { Switch } from "@/shared/ui/switch";
 import { cn } from "cn";
 import { useUIStore } from "@/stores";
+import { GroupNameEditorSection } from "./group-name-editor-section";
 
 const DEFAULT_GROUP_SETTINGS: GroupSettings = {
   block_name: false,
@@ -148,6 +149,8 @@ export function GroupManagePanel({ thread, myRole, onBack }: GroupManagePanelPro
             <span>Chỉ Trưởng/Phó nhóm mới có thể thay đổi cài đặt này</span>
           </div>
         ) : null}
+
+        <GroupNameEditorSection groupId={thread.id} currentName={thread.name} myRole={myRole} />
 
         <div className="border-b border-border px-4 py-3">
           <div className="mb-2.5 text-xs font-semibold text-foreground">

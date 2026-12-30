@@ -6,7 +6,7 @@ use std::process::Command;
 
 use crate::builder::{
     command_exists, copy_file, ensure_release_binaries, run_checked, set_executable, BuildContext,
-    TempDir,
+    CpuProfile, TempDir,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,20 +81,28 @@ pub fn run_package(
     Ok(())
 }
 
-pub fn tarball_filename(version: &str) -> String {
-    format!("alolite-{version}-linux-x86_64.tar.gz")
+pub fn tarball_dir_name(version: &str, profile: CpuProfile) -> String {
+    let suffix = profile.artifact_suffix();
+    format!("alolite-{version}-linux-x86_64{suffix}")
 }
 
-pub fn deb_filename(version: &str) -> String {
-    format!("alolite_{version}_amd64.deb")
+pub fn tarball_filename(version: &str, profile: CpuProfile) -> String {
+    format!("{}.tar.gz", tarball_dir_name(version, profile))
 }
 
-pub fn rpm_filename(version: &str) -> String {
-    format!("alolite-{version}-1.x86_64.rpm")
+pub fn deb_filename(version: &str, profile: CpuProfile) -> String {
+    let suffix = profile.artifact_suffix();
+    format!("alolite_{version}_amd64{suffix}.deb")
 }
 
-pub fn appimage_filename(version: &str) -> String {
-    format!("alolite-{version}-x86_64.AppImage")
+pub fn rpm_filename(version: &str, profile: CpuProfile) -> String {
+    let suffix = profile.artifact_suffix();
+    format!("alolite-{version}-1.x86_64{suffix}.rpm")
+}
+
+pub fn appimage_filename(version: &str, profile: CpuProfile) -> String {
+    let suffix = profile.artifact_suffix();
+    format!("alolite-{version}-x86_64{suffix}.AppImage")
 }
 
 pub fn render_deb_control(version: &str) -> String {
@@ -207,7 +215,7 @@ pub fn patch_webkit_library_bytes(bytes: &mut [u8], use_libexec: bool) -> usize 
 }
 
 pub fn package_tarball(ctx: &BuildContext) -> Result<PathBuf, String> {
-    let stage_name = format!("alolite-{}-linux-x86_64", ctx.version);
+    let stage_name = tarball_dir_name(&ctx.version, ctx.profile);
     let temp = TempDir::new("alolite-tarball")?;
     let stage_dir = temp.path().join(&stage_name);
     fs::create_dir_all(&stage_dir)
@@ -247,7 +255,9 @@ pub fn package_tarball(ctx: &BuildContext) -> Result<PathBuf, String> {
 
     fs::create_dir_all(&ctx.dist_dir)
         .map_err(|err| format!("failed to create {}: {err}", ctx.dist_dir.display()))?;
-    let out_path = ctx.dist_dir.join(tarball_filename(&ctx.version));
+    let out_path = ctx
+        .dist_dir
+        .join(tarball_filename(&ctx.version, ctx.profile));
 
     run_checked(
         Command::new("tar")
@@ -299,7 +309,7 @@ pub fn package_deb(ctx: &BuildContext) -> Result<PathBuf, String> {
 
     fs::create_dir_all(&ctx.dist_dir)
         .map_err(|err| format!("failed to create {}: {err}", ctx.dist_dir.display()))?;
-    let out_path = ctx.dist_dir.join(deb_filename(&ctx.version));
+    let out_path = ctx.dist_dir.join(deb_filename(&ctx.version, ctx.profile));
 
     run_checked(
         Command::new("dpkg-deb")
@@ -344,7 +354,7 @@ pub fn package_rpm(ctx: &BuildContext) -> Result<PathBuf, String> {
 
     fs::create_dir_all(&ctx.dist_dir)
         .map_err(|err| format!("failed to create {}: {err}", ctx.dist_dir.display()))?;
-    let out_path = ctx.dist_dir.join(rpm_filename(&ctx.version));
+    let out_path = ctx.dist_dir.join(rpm_filename(&ctx.version, ctx.profile));
     copy_file(&built_rpm, &out_path)?;
 
     println!("Created: {}", out_path.display());
@@ -480,7 +490,9 @@ pub fn package_appimage(ctx: &BuildContext) -> Result<PathBuf, String> {
 
     fs::create_dir_all(&ctx.dist_dir)
         .map_err(|err| format!("failed to create {}: {err}", ctx.dist_dir.display()))?;
-    let out_path = ctx.dist_dir.join(appimage_filename(&ctx.version));
+    let out_path = ctx
+        .dist_dir
+        .join(appimage_filename(&ctx.version, ctx.profile));
 
     let pruned_dirs = prune_appdir_bloat(&appdir)?;
     let (deduped_files, saved_bytes) = deduplicate_shared_libs(&appdir.join("usr/lib"))?;

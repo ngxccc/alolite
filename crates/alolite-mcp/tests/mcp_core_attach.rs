@@ -114,6 +114,10 @@ fn parse_tool_payload(resp: &Value) -> Result<Value> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end GUI owner and attached MCP client IPC integration test"
+)]
 async fn gui_owner_and_attached_mcp_client_share_live_state_without_duplicate_loops() -> Result<()>
 {
     let dir = tempfile::tempdir()?;
