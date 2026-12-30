@@ -304,46 +304,46 @@ export function App() {
           <LoginView />
         </Suspense>
       ) : (
-        <div className="flex h-full w-full flex-col overflow-auto bg-background text-foreground">
-          <div className="flex h-full min-h-[480px] w-full min-w-[680px] flex-col overflow-hidden">
-            {!isOnline ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className="flex shrink-0 items-center justify-center gap-2 border-b border-border bg-muted px-4 py-1.5 text-xs font-medium text-foreground"
-              >
-                <WifiOff className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-                <span>Không có kết nối mạng. Đang chờ kết nối lại…</span>
-              </div>
-            ) : null}
-            <UpdateBanner />
-            {callPhase !== "idle" && callPhase !== "incoming_ringing" ? (
-              <Suspense fallback={null}>
-                <ActiveCallBar groupParticipants={groupParticipants} />
-              </Suspense>
-            ) : null}
-            <div className="flex min-h-0 flex-1 overflow-hidden">
-              <NavRail />
-              {activeSection === "contacts" ? (
-                <Suspense fallback={null}>
-                  <ContactsView />
-                </Suspense>
-              ) : (
-                <>
-                  <ThreadsSidebar />
-                  <ChatArea />
-                  <Suspense fallback={null}>
-                    <InfoDrawer />
-                  </Suspense>
-                </>
-              )}
+        <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+          {!isOnline ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex shrink-0 items-center justify-center gap-2 border-b border-border bg-muted px-4 py-1.5 text-xs font-medium text-foreground"
+            >
+              <WifiOff className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+              <span>Không có kết nối mạng. Đang chờ kết nối lại…</span>
             </div>
-            {phoneSyncRunning && !phoneSyncOpen ? (
+          ) : null}
+          <UpdateBanner />
+          {callPhase !== "idle" && callPhase !== "incoming_ringing" ? (
+            <Suspense fallback={null}>
+              <ActiveCallBar groupParticipants={groupParticipants} />
+            </Suspense>
+          ) : null}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <NavRail />
+            {activeSection === "contacts" ? (
               <Suspense fallback={null}>
-                <PhoneSyncBar />
+                <ContactsView />
               </Suspense>
-            ) : null}
+            ) : (
+              <>
+                <ThreadsSidebar />
+                <div className="hidden min-h-0 min-w-0 flex-1 md:flex">
+                  <ChatArea />
+                </div>
+                <Suspense fallback={null}>
+                  <InfoDrawer />
+                </Suspense>
+              </>
+            )}
           </div>
+          {phoneSyncRunning && !phoneSyncOpen ? (
+            <Suspense fallback={null}>
+              <PhoneSyncBar />
+            </Suspense>
+          ) : null}
         </div>
       )}
 
