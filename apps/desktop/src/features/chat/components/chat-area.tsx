@@ -417,7 +417,9 @@ export function ChatArea() {
 
           <ChatTimelineRows
             timelineEntries={timelineEntries}
-            rowVirtualizer={rowVirtualizer}
+            virtualItems={rowVirtualizer.getVirtualItems()}
+            totalSize={rowVirtualizer.getTotalSize()}
+            measureElement={rowVirtualizer.measureElement}
             thread={thread}
             quoteHighlightId={quoteHighlightId}
             lastOutgoingDeliveryKey={lastOutgoingDeliveryKey}

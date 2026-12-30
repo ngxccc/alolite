@@ -1,5 +1,5 @@
 import type { MutableRefObject } from "react";
-import type { Virtualizer } from "@tanstack/react-virtual";
+import type { VirtualItem } from "@tanstack/react-virtual";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { extractPollIdFromMessage } from "@/shared/domain/polls";
 import type { CollapsedPollActivityInfo } from "@/shared/domain/polls";
@@ -11,7 +11,9 @@ import type { ResolvedSender } from "../use-sender-lookup";
 
 interface ChatTimelineRowsProps {
   timelineEntries: readonly ChatTimelineEntry[];
-  rowVirtualizer: Virtualizer<HTMLDivElement, Element>;
+  virtualItems: readonly VirtualItem[];
+  totalSize: number;
+  measureElement: (node: Element | null) => void;
   thread: Thread;
   quoteHighlightId: string | null;
   lastOutgoingDeliveryKey: string | null;
@@ -30,7 +32,9 @@ interface ChatTimelineRowsProps {
 
 export function ChatTimelineRows({
   timelineEntries,
-  rowVirtualizer,
+  virtualItems,
+  totalSize,
+  measureElement,
   thread,
   quoteHighlightId,
   lastOutgoingDeliveryKey,
@@ -49,8 +53,8 @@ export function ChatTimelineRows({
   if (timelineEntries.length === 0) return null;
 
   return (
-    <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
-      {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+    <div className="relative w-full" style={{ height: `${totalSize}px` }}>
+      {virtualItems.map((virtualRow) => {
         const entry = timelineEntries[virtualRow.index];
         if (!entry) return null;
 
@@ -66,7 +70,7 @@ export function ChatTimelineRows({
             <div
               key={virtualRow.key}
               data-index={virtualRow.index}
-              ref={rowVirtualizer.measureElement}
+              ref={measureElement}
               style={{
                 position: "absolute",
                 top: 0,
@@ -117,7 +121,7 @@ export function ChatTimelineRows({
           <div
             key={virtualRow.key}
             data-index={virtualRow.index}
-            ref={rowVirtualizer.measureElement}
+            ref={measureElement}
             style={{
               position: "absolute",
               top: 0,
