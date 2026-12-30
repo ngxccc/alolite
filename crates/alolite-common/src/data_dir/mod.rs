@@ -1,6 +1,6 @@
 //! Per-engine data directory layout, path sanitization, platform resolution, and private file I/O.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 
 mod fs_ops;
@@ -20,7 +20,6 @@ pub use sanitize::{safe_media_cache_stem, validate_account_id};
 use fs_ops::ensure_private_dir;
 use sanitize::{resolve_core_ipc_socket_file, safe_account_segment};
 
-pub const LEGACY_HISTORY_DB_FILENAME: &str = "zalo_history.db";
 pub const THREADS_CACHE_FILENAME: &str = "threads_cache.json";
 
 /// Immutable per-engine storage paths; avoids process-global `cwd` coupling so concurrent instances do not collide.
@@ -73,11 +72,6 @@ impl AppPaths {
     }
 
     #[must_use]
-    pub fn legacy_history_db(&self) -> PathBuf {
-        self.data_dir.join(LEGACY_HISTORY_DB_FILENAME)
-    }
-
-    #[must_use]
     pub fn accounts_dir(&self) -> PathBuf {
         self.data_dir.join("accounts")
     }
@@ -115,15 +109,13 @@ impl AppPaths {
             .join(format!("{safe}_hidden_pin.sha256"))
     }
 
-    /// Returns the legacy DB path when `uin` is empty.
-    #[must_use]
-    pub fn account_history_db(&self, uin: &str) -> PathBuf {
-        if uin.is_empty() {
-            self.legacy_history_db()
-        } else {
-            let safe = safe_account_segment(uin);
-            self.accounts_dir().join(format!("{safe}_history.db"))
+    /// Returns the per-account encrypted history DB path, failing closed when `uin` is empty.
+    pub fn account_history_db(&self, uin: &str) -> Result<PathBuf> {
+        if uin.trim().is_empty() {
+            bail!("account history DB path requires a non-empty account UIN");
         }
+        let safe = safe_account_segment(uin);
+        Ok(self.accounts_dir().join(format!("{safe}_history.db")))
     }
 
     #[must_use]

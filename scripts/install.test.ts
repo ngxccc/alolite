@@ -191,4 +191,69 @@ describe("scripts/install.sh", () => {
     expect(rpmOut).toContain("alolite-mcp");
     expect(rpmOut).not.toContain("hoặc alolite)");
   });
+
+  test("selects x86-64-v3 on modern CPUs and x86-64-v2 on legacy CPUs with dual-profile releases", () => {
+    const repoDir = makeTempDir("alolite-dual-repo-");
+    const v2Name = "alolite-0.6.4-x86_64-v2.AppImage";
+    const v3Name = "alolite-0.6.4-x86_64-v3.AppImage";
+    const v2Payload = "#!/bin/sh\necho v2\n";
+    const v3Payload = "#!/bin/sh\necho v3\n";
+    writeFileSync(join(repoDir, v2Name), v2Payload);
+    writeFileSync(join(repoDir, v3Name), v3Payload);
+    chmodSync(join(repoDir, v2Name), 0o755);
+    chmodSync(join(repoDir, v3Name), 0o755);
+    writeFileSync(
+      join(repoDir, "SHA256SUMS.txt"),
+      `${sha256Hex(v2Payload)}  ${v2Name}\n${sha256Hex(v3Payload)}  ${v3Name}\n`,
+    );
+
+    const cpuDir = makeTempDir("alolite-cpuinfo-");
+    const v3CpuInfo = join(cpuDir, "cpuinfo-v3");
+    writeFileSync(
+      v3CpuInfo,
+      "processor\t: 0\nflags\t\t: fpu sse4_2 avx avx2 fma bmi1 bmi2 movbe f16c\n",
+    );
+    const v2CpuInfo = join(cpuDir, "cpuinfo-v2");
+    writeFileSync(v2CpuInfo, "processor\t: 0\nflags\t\t: fpu sse4_2 popcnt cx16\n");
+
+    const homeV3 = makeTempDir("alolite-home-v3-");
+    const resV3 = runScript([], {
+      HOME: homeV3,
+      ALOLITE_INSTALL_METHOD: "appimage",
+      ALOLITE_BASE_URL: `file://${repoDir}`,
+      ALOLITE_CPUINFO: v3CpuInfo,
+    });
+    expect(resV3.exitCode).toBe(0);
+    expect(resV3.stdout.toString()).toContain(v3Name);
+    expect(readFileSync(join(homeV3, ".local/bin/alolite-desktop"), "utf8")).toBe(v3Payload);
+
+    const homeV2 = makeTempDir("alolite-home-v2-");
+    const resV2 = runScript([], {
+      HOME: homeV2,
+      ALOLITE_INSTALL_METHOD: "appimage",
+      ALOLITE_BASE_URL: `file://${repoDir}`,
+      ALOLITE_CPUINFO: v2CpuInfo,
+    });
+    expect(resV2.exitCode).toBe(0);
+    expect(resV2.stdout.toString()).toContain(v2Name);
+    expect(readFileSync(join(homeV2, ".local/bin/alolite-desktop"), "utf8")).toBe(v2Payload);
+
+    const homeOverride = makeTempDir("alolite-home-override-");
+    const resOverride = runScript([], {
+      HOME: homeOverride,
+      ALOLITE_INSTALL_METHOD: "appimage",
+      ALOLITE_BASE_URL: `file://${repoDir}`,
+      ALOLITE_CPUINFO: v3CpuInfo,
+      ALOLITE_CPU_PROFILE: "v2",
+    });
+    expect(resOverride.exitCode).toBe(0);
+    expect(resOverride.stdout.toString()).toContain(v2Name);
+
+    const resInvalid = runScript([], {
+      ALOLITE_INSTALL_METHOD: "appimage",
+      ALOLITE_CPU_PROFILE: "v99",
+    });
+    expect(resInvalid.exitCode).not.toBe(0);
+    expect(resInvalid.stderr.toString()).toContain("ALOLITE_CPU_PROFILE");
+  });
 });

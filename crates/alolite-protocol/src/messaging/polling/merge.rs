@@ -6,17 +6,8 @@ use super::parse::{extract_message_thread_id_ext, parse_chat_message, unwrap_pol
 use crate::messaging::threads::{MessageIdentityIndex, Thread};
 use crate::wire::{is_group_flag, pick_str, strip_group_prefix};
 
-pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
-    let mut entries: Vec<(&Value, bool)> = Vec::new();
-    let (parsed_str_data, fallback_data) = unwrap_polling_data(resp);
-    let mut data_node = parsed_str_data.as_ref().unwrap_or(fallback_data);
-    if let Some(inner_data) = data_node
-        .get("data")
-        .filter(|v| v.is_object() || v.is_array())
-    {
-        data_node = inner_data;
-    }
-
+fn collect_preview_entries<'a>(data_node: &'a Value) -> Vec<(&'a Value, bool)> {
+    let mut entries: Vec<(&'a Value, bool)> = Vec::new();
     if let Some(arr) = data_node.as_array() {
         entries.reserve(arr.len());
         for item in arr {
@@ -54,7 +45,59 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
             }
         }
     }
+    entries
+}
 
+fn collect_entry_raw_msgs<'a>(
+    entry: &'a Value,
+    is_grp_bucket: bool,
+    raw_msgs: &mut Vec<(&'a Value, bool)>,
+) {
+    raw_msgs.clear();
+    if let Some(arr) = entry.get("messages").and_then(Value::as_array) {
+        raw_msgs.reserve(arr.len());
+        for m in arr {
+            raw_msgs.push((m, is_grp_bucket || is_group_flag(m)));
+        }
+    }
+    if let Some(arr) = entry.get("msgs").and_then(Value::as_array) {
+        raw_msgs.reserve(arr.len());
+        for m in arr {
+            raw_msgs.push((m, is_grp_bucket || is_group_flag(m)));
+        }
+    }
+    if let Some(arr) = entry.get("groupMsgs").and_then(Value::as_array) {
+        raw_msgs.reserve(arr.len());
+        for m in arr {
+            raw_msgs.push((m, true));
+        }
+    }
+    if let Some(obj) = entry.get("lastMsg").filter(|v| v.is_object()) {
+        raw_msgs.push((obj, is_grp_bucket || is_group_flag(obj)));
+    }
+    if let Some(obj) = entry.get("message").filter(|v| v.is_object()) {
+        raw_msgs.push((obj, is_grp_bucket || is_group_flag(obj)));
+    }
+    if raw_msgs.is_empty()
+        && (entry.get("content").is_some()
+            || entry.get("msg").is_some()
+            || entry.get("msgId").is_some())
+    {
+        raw_msgs.push((entry, is_grp_bucket));
+    }
+}
+
+pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
+    let (parsed_str_data, fallback_data) = unwrap_polling_data(resp);
+    let mut data_node = parsed_str_data.as_ref().unwrap_or(fallback_data);
+    if let Some(inner_data) = data_node
+        .get("data")
+        .filter(|v| v.is_object() || v.is_array())
+    {
+        data_node = inner_data;
+    }
+
+    let entries = collect_preview_entries(data_node);
     if entries.is_empty() {
         return;
     }
@@ -75,38 +118,7 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
     let mut raw_msgs: Vec<(&Value, bool)> = Vec::new();
 
     for (entry, is_grp_bucket) in entries {
-        raw_msgs.clear();
-        if let Some(arr) = entry.get("messages").and_then(Value::as_array) {
-            raw_msgs.reserve(arr.len());
-            for m in arr {
-                raw_msgs.push((m, is_grp_bucket || is_group_flag(m)));
-            }
-        }
-        if let Some(arr) = entry.get("msgs").and_then(Value::as_array) {
-            raw_msgs.reserve(arr.len());
-            for m in arr {
-                raw_msgs.push((m, is_grp_bucket || is_group_flag(m)));
-            }
-        }
-        if let Some(arr) = entry.get("groupMsgs").and_then(Value::as_array) {
-            raw_msgs.reserve(arr.len());
-            for m in arr {
-                raw_msgs.push((m, true));
-            }
-        }
-        if let Some(obj) = entry.get("lastMsg").filter(|v| v.is_object()) {
-            raw_msgs.push((obj, is_grp_bucket || is_group_flag(obj)));
-        }
-        if let Some(obj) = entry.get("message").filter(|v| v.is_object()) {
-            raw_msgs.push((obj, is_grp_bucket || is_group_flag(obj)));
-        }
-        if raw_msgs.is_empty()
-            && (entry.get("content").is_some()
-                || entry.get("msg").is_some()
-                || entry.get("msgId").is_some())
-        {
-            raw_msgs.push((entry, is_grp_bucket));
-        }
+        collect_entry_raw_msgs(entry, is_grp_bucket, &mut raw_msgs);
 
         for &(m_val, is_grp) in &raw_msgs {
             let Some(parsed) = parse_chat_message(m_val) else {

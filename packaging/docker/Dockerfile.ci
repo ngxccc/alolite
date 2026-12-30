@@ -9,9 +9,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Etc/UTC \
     CARGO_TERM_COLOR=always \
     CARGO_INCREMENTAL=0 \
-    RUSTC_WRAPPER=sccache \
-    SCCACHE_GHA_ENABLED=true \
-    ACTIONS_CACHE_SERVICE_V2=on \
     RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH="/usr/local/cargo/bin:/usr/local/bin:${PATH}"
@@ -70,12 +67,8 @@ RUN su -s /bin/bash runner -c 'curl --proto "=https" --tlsv1.2 -sSf https://sh.r
     -c rustfmt -c clippy' \
     && rm -rf /usr/local/rustup/toolchains/*/share/doc /tmp/*
 
-# 3. Install sccache, Bun, appimagetool, and linuxdeploy in one lean layer
-RUN SCCACHE_VERSION="v0.19.0" \
-    && curl --proto '=https' --tlsv1.2 -fsSL "https://github.com/mozilla/sccache/releases/download/${SCCACHE_VERSION}/sccache-${SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
-    | tar -xz --strip-components=1 -C /usr/local/bin "sccache-${SCCACHE_VERSION}-x86_64-unknown-linux-musl/sccache" \
-    && chmod +x /usr/local/bin/sccache \
-    && curl --proto '=https' --tlsv1.2 -fsSL https://bun.sh/install | bash \
+# 3. Install Bun, appimagetool, and linuxdeploy in one lean layer
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://bun.sh/install | bash \
     && mv /root/.bun/bin/bun /usr/local/bin/bun \
     && rm -rf /root/.bun \
     && curl --proto '=https' --tlsv1.2 -fsSL -o /usr/local/bin/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" \

@@ -18,6 +18,7 @@ call = [
   "dep:alolite-deepfilternet",
   "dep:opusic-sys",
   "dep:ashpd",
+  "dep:pipewire",
 ]
 typegen = ["dep:specta", "alolite-common/typegen", "alolite-protocol/typegen"]
 tracy = ["dep:tracing"]
@@ -61,6 +62,7 @@ ashpd = { version = "0.14", default-features = false, features = [
   "tokio",
   "screencast",
 ], optional = true }
+pipewire = { version = "0.10.1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

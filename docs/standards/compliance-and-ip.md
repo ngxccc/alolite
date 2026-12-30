@@ -1,4 +1,4 @@
-# Compliance, intellectual property, and clean-room standards
+# Clean-room IP compliance standards
 
 This document sets the intellectual property and legal compliance rules for all contributors and AI agents working on `alolite`.
 
@@ -20,13 +20,13 @@ This document sets the intellectual property and legal compliance rules for all 
   - Proprietary audio assets (ring tones, call alerts, notification sounds).
 - **Dynamic fetching requirement.** User-facing stickers, avatars, and media must be fetched over HTTPS into the user's private cache directory (`~/.cache/alolite/`) using active session credentials.
 
-### 1.3 Trademark and naming discipline
+### 1.3 Trademark naming discipline
 
 - **Public naming.** Use the brand display name AloLite for user-facing text, including UI window titles, notifications, desktop entry names, and documentation. Technical identifiers such as binary names, packages, and data directories use lowercase `alolite` or `alolite-desktop`. Do not use trademarked third-party names.
 - **Internal structure.** Keep protocol logic under neutral technical namespaces (`crates/alolite-core/src/protocol/`).
 - **Nominative fair use.** References to the target service are permitted only in technical comments and interoperability notes where needed to describe protocol compatibility.
 
-### 1.4 Secret and session isolation
+### 1.4 Secret session isolation
 
 - `session.json`, SQLite databases (`*.db`), authentication cookies, device IMEIs, and session encryption keys (`zpw_sek`, `zpw_enk`) are personal user secrets.
 - Keep them in `.gitignore` and never commit them to Git.

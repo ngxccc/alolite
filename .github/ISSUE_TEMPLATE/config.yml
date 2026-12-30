@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: "Documentation & Architecture"
+  - name: "Architecture Documentation"
     url: "https://github.com/ngxccc/alolite/tree/main/docs"
     about: "Read the official architecture, standards, and troubleshooting guides."
-  - name: "Legal, IP & Compliance Policy"
+  - name: "Legal Compliance Policy"
     url: "https://github.com/ngxccc/alolite/blob/main/LEGAL.md"
     about: "Review the trademark disclaimer, Clean-Room engineering rules, and AUP."

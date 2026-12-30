@@ -301,115 +301,7 @@ pub(super) async fn handle_mcp_request_with_mode<B: McpBackend + ?Sized>(
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "tools": [
-                    {
-                        "name": "zalo_status",
-                        "description": "Kiểm tra trạng thái phiên đăng nhập AloLite và thống kê dữ liệu cục bộ",
-                        "annotations": {
-                            "readOnlyHint": true,
-                            "destructiveHint": false,
-                            "idempotentHint": true,
-                            "openWorldHint": false
-                        },
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {}
-                        }
-                    },
-                    {
-                        "name": "zalo_list_threads",
-                        "description": "Liệt kê danh sách hội thoại (cá nhân, nhóm, Cloud của tôi)",
-                        "annotations": {
-                            "readOnlyHint": true,
-                            "destructiveHint": false,
-                            "idempotentHint": true,
-                            "openWorldHint": false
-                        },
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "limit": { "type": "integer", "description": "Số hội thoại tối đa (mặc định 50)" }
-                            }
-                        }
-                    },
-                    {
-                        "name": "zalo_get_messages",
-                        "description": "Đọc lịch sử tin nhắn của một hội thoại từ cơ sở dữ liệu cục bộ",
-                        "annotations": {
-                            "readOnlyHint": true,
-                            "destructiveHint": false,
-                            "idempotentHint": true,
-                            "openWorldHint": false
-                        },
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "thread_id": { "type": "string", "description": "ID hội thoại hoặc nhóm" },
-                                "limit": { "type": "integer", "description": "Số tin nhắn gần nhất (mặc định 50)" },
-                                "before_ts": { "type": "integer", "description": "Cursor timestamp (ms) để tải tin nhắn cũ hơn" },
-                                "before_msg_id": { "type": "string", "description": "Cursor msg_id đi kèm before_ts để tách các tin cùng timestamp" }
-                            },
-                            "required": ["thread_id"]
-                        }
-                    },
-                    {
-                        "name": "zalo_search_messages",
-                        "description": "Tìm kiếm tin nhắn theo từ khóa trên toàn bộ lịch sử lưu trữ",
-                        "annotations": {
-                            "readOnlyHint": true,
-                            "destructiveHint": false,
-                            "idempotentHint": true,
-                            "openWorldHint": false
-                        },
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "query": { "type": "string", "description": "Từ khóa cần tìm" },
-                                "limit": { "type": "integer", "description": "Số kết quả tối đa (mặc định 50)" }
-                            },
-                            "required": ["query"]
-                        }
-                    },
-                    {
-                        "name": "zalo_send_message",
-                        "description": "Gửi tin nhắn văn bản tới người dùng hoặc nhóm Zalo",
-                        "annotations": {
-                            "readOnlyHint": false,
-                            "destructiveHint": false,
-                            "idempotentHint": false,
-                            "openWorldHint": true
-                        },
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "to_id": { "type": "string", "description": "ID người nhận hoặc nhóm" },
-                                "text": { "type": "string", "description": "Nội dung tin nhắn" },
-                                "is_group": { "type": "boolean", "description": "true nếu gửi vào nhóm" }
-                            },
-                            "required": ["to_id", "text"]
-                        }
-                    },
-                    {
-                        "name": "zalo_configure_autoreply",
-                        "description": "Xem hoặc thêm quy tắc tự động trả lời tin nhắn theo từ khóa",
-                        "annotations": {
-                            "readOnlyHint": false,
-                            "destructiveHint": true,
-                            "idempotentHint": false,
-                            "openWorldHint": false
-                        },
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "action": { "type": "string", "description": "'list', 'add', hoặc 'clear'" },
-                                "keyword": { "type": "string", "description": "Từ khóa kích hoạt (khi action='add')" },
-                                "reply_text": { "type": "string", "description": "Nội dung tự động trả lời (khi action='add')" },
-                                "match_mode": { "type": "string", "description": "'contains', 'exact', hoặc 'prefix'" }
-                            },
-                            "required": ["action"]
-                        }
-                    }
-                ]
+                "tools": mcp_tools_list_value()
             }
         })),
         "tools/call" => {
@@ -437,6 +329,118 @@ pub(super) async fn handle_mcp_request_with_mode<B: McpBackend + ?Sized>(
             }
         })),
     }
+}
+
+fn mcp_tools_list_value() -> Value {
+    json!([
+        {
+            "name": "zalo_status",
+            "description": "Kiểm tra trạng thái phiên đăng nhập AloLite và thống kê dữ liệu cục bộ",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "zalo_list_threads",
+            "description": "Liệt kê danh sách hội thoại (cá nhân, nhóm, Cloud của tôi)",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "description": "Số hội thoại tối đa (mặc định 50)" }
+                }
+            }
+        },
+        {
+            "name": "zalo_get_messages",
+            "description": "Đọc lịch sử tin nhắn của một hội thoại từ cơ sở dữ liệu cục bộ",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread_id": { "type": "string", "description": "ID hội thoại hoặc nhóm" },
+                    "limit": { "type": "integer", "description": "Số tin nhắn gần nhất (mặc định 50)" },
+                    "before_ts": { "type": "integer", "description": "Cursor timestamp (ms) để tải tin nhắn cũ hơn" },
+                    "before_msg_id": { "type": "string", "description": "Cursor msg_id đi kèm before_ts để tách các tin cùng timestamp" }
+                },
+                "required": ["thread_id"]
+            }
+        },
+        {
+            "name": "zalo_search_messages",
+            "description": "Tìm kiếm tin nhắn theo từ khóa trên toàn bộ lịch sử lưu trữ",
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Từ khóa cần tìm" },
+                    "limit": { "type": "integer", "description": "Số kết quả tối đa (mặc định 50)" }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "zalo_send_message",
+            "description": "Gửi tin nhắn văn bản tới người dùng hoặc nhóm Zalo",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": true
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to_id": { "type": "string", "description": "ID người nhận hoặc nhóm" },
+                    "text": { "type": "string", "description": "Nội dung tin nhắn" },
+                    "is_group": { "type": "boolean", "description": "true nếu gửi vào nhóm" }
+                },
+                "required": ["to_id", "text"]
+            }
+        },
+        {
+            "name": "zalo_configure_autoreply",
+            "description": "Xem hoặc thêm quy tắc tự động trả lời tin nhắn theo từ khóa",
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": true,
+                "idempotentHint": false,
+                "openWorldHint": false
+            },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "description": "'list', 'add', hoặc 'clear'" },
+                    "keyword": { "type": "string", "description": "Từ khóa kích hoạt (khi action='add')" },
+                    "reply_text": { "type": "string", "description": "Nội dung tự động trả lời (khi action='add')" },
+                    "match_mode": { "type": "string", "description": "'contains', 'exact', hoặc 'prefix'" }
+                },
+                "required": ["action"]
+            }
+        }
+    ])
 }
 
 async fn execute_tool_call<B: McpBackend + ?Sized>(

@@ -1,4 +1,4 @@
-# Testing and fixture standards
+# Testing fixture standards
 
 Tests run with `cargo test --locked` across Linux, Windows, and macOS in CI, and live in the crate they cover.
 
@@ -29,7 +29,7 @@ Rules:
 - Tests must not read or write the user's real `session.json` or database.
 - Tag assertions that verify a domain invariant with `// (INV-N)`.
 
-## 2. Fixtures and builders
+## 2. Test fixtures
 
 There is no DB-backed factory system. Use small builders and static fixtures.
 
@@ -55,20 +55,20 @@ Rules:
 
 ## 4. What must be tested
 
-| Area                                      | Minimum coverage                                                                                                         |
-| :---------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
-| `protocol/crypto.rs`                      | AES roundtrip, known-answer test cases, `md5_hex_bytes` test case, `sign_key` parameter set.                             |
-| `protocol/param_cipher.rs`                | Encode/decode roundtrip + known-answer test case.                                                                        |
-| `protocol/registry/`                      | Strict ID sorting/uniqueness (437 entries), domain fallback coverage, `Session` candidate resolution, `ws::cmd_name`.    |
-| `storage/`                                | Upsert idempotency, delete-for-me, thread ordering, `ZDB4.0`/`BinNet` archive ingest (`INV-4`).                          |
-| `protocol/socket.rs`                      | Frame encode/decode, unknown-frame survival, inflate path.                                                               |
-| `protocol/session/`                       | `session.json` / `device.json` roundtrip, cookie attachment, `Domains` healing/failover, Privacy Guard, expiry handling. |
-| `protocol/messaging/{threads,polling}.rs` | `ChatMessage` wire parsing, `PollState`, `merge_previews`/`merge_group_history`, `MessageIdentityIndex` (`INV-4`).       |
-| `protocol/endpoints.rs`                   | Service lookup for every key in `SERVICE_MAP_V3` and `EXTENDED_FALLBACK_MAP`.                                            |
+| Area                                      | Minimum coverage                                                                                                             |
+| :---------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `protocol/crypto.rs`                      | AES roundtrip, known-answer test cases, `md5_hex_bytes` test case, `sign_key` parameter set.                                 |
+| `protocol/param_cipher.rs`                | Encode/decode roundtrip + known-answer test case.                                                                            |
+| `protocol/registry/`                      | Strict ID sorting/uniqueness (`COMMAND_REGISTRY`), domain fallback coverage, `Session` candidate resolution, `ws::cmd_name`. |
+| `storage/`                                | Upsert idempotency, delete-for-me, thread ordering, `ZDB4.0`/`BinNet` archive ingest (`INV-4`).                              |
+| `protocol/socket.rs`                      | Frame encode/decode, unknown-frame survival, inflate path.                                                                   |
+| `protocol/session/`                       | `session.json` / `device.json` roundtrip, cookie attachment, `Domains` healing/failover, Privacy Guard, expiry handling.     |
+| `protocol/messaging/{threads,polling}.rs` | `ChatMessage` wire parsing, `PollState`, `merge_previews`/`merge_group_history`, `MessageIdentityIndex` (`INV-4`).           |
+| `protocol/endpoints.rs`                   | Service lookup for every key in `SERVICE_MAP_V3` and `EXTENDED_FALLBACK_MAP`.                                                |
 
 Protocol parsing changes require a fixture-backed test. If a case cannot be tested automatically, document manual verification steps in the PR, including the device, flow, and observed `error_code`.
 
-## 5. Test data and secrets
+## 5. Test data secrets
 
 - Never use a live session in tests.
 - Never commit captured traffic that still contains credentials.
@@ -86,7 +86,7 @@ cargo test -- --nocapture      # show logs for a failing test
 - A PR must not reduce coverage of the module it touches.
 - Flaky tests are bugs. Fix them or quarantine them with a tracked `// TODO(#id)` and an issue.
 
-## 7. Benchmarks and performance checks
+## 7. Performance benchmarks
 
 - Any change to the polling loop, media cache, or history pagination must include before and after measurements in the PR.
 - Output benchmarks as a deterministic table or JSON with `task`, `iterations`, `min_ms`, `avg_ms`, `p50_ms`, `p95_ms`, and `p99_ms`.

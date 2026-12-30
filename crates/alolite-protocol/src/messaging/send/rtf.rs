@@ -52,6 +52,132 @@ fn push_rtf_stripped(slice: &str, cur: usize, map: &mut Vec<usize>) {
     }
 }
 
+fn try_parse_bracket_rtf_tag<'a>(
+    rest: &'a str,
+    depth: usize,
+    out_text: &mut String,
+    clean_u16: &mut usize,
+    raw_to_clean_u16: &mut Vec<usize>,
+    styles: &mut Vec<Value>,
+) -> Option<&'a str> {
+    if let Some(after_prefix) = rest.strip_prefix("[size=") {
+        let (size_str, after_open) = after_prefix.split_once(']')?;
+        let px = size_str.parse::<u32>().ok()?;
+        if !(10..=36).contains(&px) {
+            return None;
+        }
+        let (inner, tail) = split_closing_rtf_delim(after_open, "[/size]")?;
+        if inner.is_empty() || inner.contains('\n') {
+            return None;
+        }
+        let span_start = *clean_u16;
+        push_rtf_stripped(&format!("[size={size_str}]"), *clean_u16, raw_to_clean_u16);
+        extract_inline_rtf_spans(
+            inner,
+            depth + 1,
+            out_text,
+            clean_u16,
+            raw_to_clean_u16,
+            styles,
+        );
+        let span_len = clean_u16.saturating_sub(span_start);
+        push_rtf_stripped("[/size]", *clean_u16, raw_to_clean_u16);
+        if span_len > 0 {
+            styles.push(json!({
+                "start": span_start,
+                "len": span_len,
+                "st": format!("f_{px}"),
+            }));
+        }
+        return Some(tail);
+    }
+    if let Some(after_prefix) = rest.strip_prefix("[color=") {
+        let (hex, after_open) = after_prefix.split_once(']')?;
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let (inner, tail) = split_closing_rtf_delim(after_open, "[/color]")?;
+        if inner.is_empty() || inner.contains('\n') {
+            return None;
+        }
+        let span_start = *clean_u16;
+        push_rtf_stripped(&format!("[color={hex}]"), *clean_u16, raw_to_clean_u16);
+        extract_inline_rtf_spans(
+            inner,
+            depth + 1,
+            out_text,
+            clean_u16,
+            raw_to_clean_u16,
+            styles,
+        );
+        let span_len = clean_u16.saturating_sub(span_start);
+        push_rtf_stripped("[/color]", *clean_u16, raw_to_clean_u16);
+        if span_len > 0 {
+            styles.push(json!({
+                "start": span_start,
+                "len": span_len,
+                "st": format!("c_{}", hex.to_ascii_lowercase()),
+            }));
+        }
+        return Some(tail);
+    }
+    None
+}
+
+fn try_parse_delim_rtf_span<'a>(
+    rest: &'a str,
+    depth: usize,
+    out_text: &mut String,
+    clean_u16: &mut usize,
+    raw_to_clean_u16: &mut Vec<usize>,
+    styles: &mut Vec<Value>,
+) -> Option<&'a str> {
+    for (delim, st_tag) in [
+        ("***", "b,i"),
+        ("**", "b"),
+        ("__", "u"),
+        ("~~", "s"),
+        ("*", "i"),
+    ] {
+        let Some(after) = rest.strip_prefix(delim) else {
+            continue;
+        };
+        if delim == "*" && after.starts_with('*') {
+            continue;
+        }
+        let Some((inner, tail)) = split_closing_rtf_delim(after, delim) else {
+            continue;
+        };
+        let invalid_ws = matches!(delim, "*" | "***")
+            && (inner.starts_with(char::is_whitespace) || inner.ends_with(char::is_whitespace));
+        if inner.is_empty() || inner.contains('\n') || invalid_ws {
+            continue;
+        }
+        let span_start = *clean_u16;
+        push_rtf_stripped(delim, *clean_u16, raw_to_clean_u16);
+        let nested_depth = if delim == "***" { depth + 2 } else { depth + 1 };
+        extract_inline_rtf_spans(
+            inner,
+            nested_depth,
+            out_text,
+            clean_u16,
+            raw_to_clean_u16,
+            styles,
+        );
+        let span_len = clean_u16.saturating_sub(span_start);
+        push_rtf_stripped(delim, *clean_u16, raw_to_clean_u16);
+        if span_len > 0 {
+            styles.push(json!({
+                "start": span_start,
+                "len": span_len,
+                "st": st_tag,
+            }));
+        }
+        return Some(tail);
+    }
+    None
+}
+
 fn extract_inline_rtf_spans(
     input: &str,
     depth: usize,
@@ -86,123 +212,24 @@ fn extract_inline_rtf_spans(
             }
         }
 
-        let mut matched_span = false;
         if depth < MAX_OUTBOUND_RTF_DEPTH {
-            if let Some(after_prefix) = rest.strip_prefix("[size=") {
-                if let Some((size_str, after_open)) = after_prefix.split_once(']') {
-                    if let Ok(px) = size_str.parse::<u32>() {
-                        if (10..=36).contains(&px) {
-                            if let Some((inner, tail)) =
-                                split_closing_rtf_delim(after_open, "[/size]")
-                            {
-                                if !inner.is_empty() && !inner.contains('\n') {
-                                    let span_start = *clean_u16;
-                                    let open_tag = format!("[size={size_str}]");
-                                    push_rtf_stripped(&open_tag, *clean_u16, raw_to_clean_u16);
-                                    extract_inline_rtf_spans(
-                                        inner,
-                                        depth + 1,
-                                        out_text,
-                                        clean_u16,
-                                        raw_to_clean_u16,
-                                        styles,
-                                    );
-                                    let span_len = clean_u16.saturating_sub(span_start);
-                                    push_rtf_stripped("[/size]", *clean_u16, raw_to_clean_u16);
-                                    if span_len > 0 {
-                                        styles.push(json!({
-                                            "start": span_start,
-                                            "len": span_len,
-                                            "st": format!("f_{px}"),
-                                        }));
-                                    }
-                                    rest = tail;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                }
+            if let Some(tail) = try_parse_bracket_rtf_tag(
+                rest,
+                depth,
+                out_text,
+                clean_u16,
+                raw_to_clean_u16,
+                styles,
+            ) {
+                rest = tail;
+                continue;
             }
-            if let Some(after_prefix) = rest.strip_prefix("[color=") {
-                if let Some((hex, after_open)) = after_prefix.split_once(']') {
-                    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        if let Some((inner, tail)) = split_closing_rtf_delim(after_open, "[/color]")
-                        {
-                            if !inner.is_empty() && !inner.contains('\n') {
-                                let span_start = *clean_u16;
-                                let open_tag = format!("[color={hex}]");
-                                push_rtf_stripped(&open_tag, *clean_u16, raw_to_clean_u16);
-                                extract_inline_rtf_spans(
-                                    inner,
-                                    depth + 1,
-                                    out_text,
-                                    clean_u16,
-                                    raw_to_clean_u16,
-                                    styles,
-                                );
-                                let span_len = clean_u16.saturating_sub(span_start);
-                                push_rtf_stripped("[/color]", *clean_u16, raw_to_clean_u16);
-                                if span_len > 0 {
-                                    styles.push(json!({
-                                        "start": span_start,
-                                        "len": span_len,
-                                        "st": format!("c_{}", hex.to_ascii_lowercase()),
-                                    }));
-                                }
-                                rest = tail;
-                                continue;
-                            }
-                        }
-                    }
-                }
+            if let Some(tail) =
+                try_parse_delim_rtf_span(rest, depth, out_text, clean_u16, raw_to_clean_u16, styles)
+            {
+                rest = tail;
+                continue;
             }
-            for (delim, st_tag) in [
-                ("***", "b,i"),
-                ("**", "b"),
-                ("__", "u"),
-                ("~~", "s"),
-                ("*", "i"),
-            ] {
-                if let Some(after) = rest.strip_prefix(delim) {
-                    if delim == "*" && after.starts_with('*') {
-                        continue;
-                    }
-                    if let Some((inner, tail)) = split_closing_rtf_delim(after, delim) {
-                        let invalid_ws = matches!(delim, "*" | "***")
-                            && (inner.starts_with(char::is_whitespace)
-                                || inner.ends_with(char::is_whitespace));
-                        if !inner.is_empty() && !inner.contains('\n') && !invalid_ws {
-                            let span_start = *clean_u16;
-                            push_rtf_stripped(delim, *clean_u16, raw_to_clean_u16);
-                            let nested_depth = if delim == "***" { depth + 2 } else { depth + 1 };
-                            extract_inline_rtf_spans(
-                                inner,
-                                nested_depth,
-                                out_text,
-                                clean_u16,
-                                raw_to_clean_u16,
-                                styles,
-                            );
-                            let span_len = clean_u16.saturating_sub(span_start);
-                            push_rtf_stripped(delim, *clean_u16, raw_to_clean_u16);
-                            if span_len > 0 {
-                                styles.push(json!({
-                                    "start": span_start,
-                                    "len": span_len,
-                                    "st": st_tag,
-                                }));
-                            }
-                            rest = tail;
-                            matched_span = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if matched_span {
-            continue;
         }
         let mut chars = rest.chars();
         if let Some(ch) = chars.next() {
