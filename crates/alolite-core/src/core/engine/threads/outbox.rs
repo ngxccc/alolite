@@ -655,51 +655,62 @@ impl CoreEngine {
                 true
             }
             Err(err) => {
-                if SessionStatus::from_error(&err) == SessionStatus::Expired {
-                    self.expire_session_during_reconcile(expected_uin, expected_epoch)
-                        .await;
-                    return false;
-                }
-                if is_transient_offline_error(&err) && entry.attempt_count + 1 < MAX_OUTBOX_ATTEMPTS
-                {
-                    if let Err(StoreError::Storage(store_err)) = self
-                        .store
-                        .record_outbox_attempt_error_for(
-                            expected_uin,
-                            expected_epoch,
-                            entry.entity_id.clone(),
-                            entry.op,
-                            err.to_string(),
-                        )
-                        .await
-                    {
-                        alolite_common::logger::log_error(
-                            "core::outbox",
-                            &format!("record attempt error: {store_err}"),
-                        );
-                    }
-                    report.failed_transient += 1;
-                    return false;
-                }
-                alolite_common::logger::log_error(
-                    "core::outbox",
-                    &format!(
-                        "dropping non-retryable outbox {:?} for {}: {err}",
-                        entry.op, entry.entity_id
-                    ),
-                );
-                self.delete_outbox_entry_logged(
-                    expected_uin,
-                    expected_epoch,
-                    &entry.entity_id,
-                    entry.op,
-                    entry.client_updated_at_ms,
-                )
-                .await;
-                report.dropped_permanent += 1;
-                true
+                self.handle_replay_error(expected_uin, expected_epoch, entry, err, report)
+                    .await
             }
         }
+    }
+
+    async fn handle_replay_error(
+        self: &Arc<Self>,
+        expected_uin: &str,
+        expected_epoch: u64,
+        entry: &PendingMutation,
+        err: anyhow::Error,
+        report: &mut OutboxReconcileReport,
+    ) -> bool {
+        if SessionStatus::from_error(&err) == SessionStatus::Expired {
+            self.expire_session_during_reconcile(expected_uin, expected_epoch)
+                .await;
+            return false;
+        }
+        if is_transient_offline_error(&err) && entry.attempt_count + 1 < MAX_OUTBOX_ATTEMPTS {
+            if let Err(StoreError::Storage(store_err)) = self
+                .store
+                .record_outbox_attempt_error_for(
+                    expected_uin,
+                    expected_epoch,
+                    entry.entity_id.clone(),
+                    entry.op,
+                    err.to_string(),
+                )
+                .await
+            {
+                alolite_common::logger::log_error(
+                    "core::outbox",
+                    &format!("record attempt error: {store_err}"),
+                );
+            }
+            report.failed_transient += 1;
+            return false;
+        }
+        alolite_common::logger::log_error(
+            "core::outbox",
+            &format!(
+                "dropping non-retryable outbox {:?} for {}: {err}",
+                entry.op, entry.entity_id
+            ),
+        );
+        self.delete_outbox_entry_logged(
+            expected_uin,
+            expected_epoch,
+            &entry.entity_id,
+            entry.op,
+            entry.client_updated_at_ms,
+        )
+        .await;
+        report.dropped_permanent += 1;
+        true
     }
 
     async fn handle_reconcile_error(
@@ -760,6 +771,24 @@ impl CoreEngine {
         }
     }
 
+    async fn apply_replayed_patch_and_check(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        patch: ThreadPresentationPatch,
+        label: &str,
+    ) -> bool {
+        if let Err(StoreError::Storage(err)) = self
+            .store
+            .apply_thread_presentation_patches_for(expected_uin, expected_epoch, vec![patch])
+            .await
+        {
+            alolite_common::logger::log_error("core::outbox", &format!("{label}: {err}"));
+        }
+        self.store
+            .matches_account_epoch(expected_uin, expected_epoch)
+    }
+
     async fn apply_replayed_outbox_mutation(
         &self,
         expected_uin: &str,
@@ -776,27 +805,14 @@ impl CoreEngine {
         let aliases = thread_id_aliases(&entry.thread_id, entry.is_group);
         match &entry.payload {
             OutboxMutationPayload::Pin { pin } => {
-                if let Err(StoreError::Storage(err)) = self
-                    .store
-                    .apply_thread_presentation_patches_for(
+                if !self
+                    .apply_replayed_patch_and_check(
                         expected_uin,
                         expected_epoch,
-                        vec![ThreadPresentationPatch::pinned(
-                            &canonical_id,
-                            entry.is_group,
-                            *pin,
-                        )],
+                        ThreadPresentationPatch::pinned(&canonical_id, entry.is_group, *pin),
+                        "apply replayed pin",
                     )
                     .await
-                {
-                    alolite_common::logger::log_error(
-                        "core::outbox",
-                        &format!("apply replayed pin: {err}"),
-                    );
-                }
-                if !self
-                    .store
-                    .matches_account_epoch(expected_uin, expected_epoch)
                 {
                     return None;
                 }
@@ -815,28 +831,19 @@ impl CoreEngine {
             OutboxMutationPayload::SetMute { mute, duration_sec } => {
                 let (muted, muted_until, settings_until) =
                     resolve_mute_state(*mute, *duration_sec, unix_now());
-                if let Err(StoreError::Storage(err)) = self
-                    .store
-                    .apply_thread_presentation_patches_for(
+                if !self
+                    .apply_replayed_patch_and_check(
                         expected_uin,
                         expected_epoch,
-                        vec![ThreadPresentationPatch::muted(
+                        ThreadPresentationPatch::muted(
                             &canonical_id,
                             entry.is_group,
                             muted,
                             muted_until,
-                        )],
+                        ),
+                        "apply replayed mute",
                     )
                     .await
-                {
-                    alolite_common::logger::log_error(
-                        "core::outbox",
-                        &format!("apply replayed mute: {err}"),
-                    );
-                }
-                if !self
-                    .store
-                    .matches_account_epoch(expected_uin, expected_epoch)
                 {
                     return None;
                 }
@@ -889,27 +896,18 @@ impl CoreEngine {
                         .iter()
                         .any(|id| settings.hidden_threads.contains(id))
                 };
-                if let Err(StoreError::Storage(err)) = self
-                    .store
-                    .apply_thread_presentation_patches_for(
+                if !self
+                    .apply_replayed_patch_and_check(
                         expected_uin,
                         expected_epoch,
-                        vec![ThreadPresentationPatch::archived(
+                        ThreadPresentationPatch::archived(
                             &canonical_id,
                             entry.is_group,
                             *archived && !is_hidden,
-                        )],
+                        ),
+                        "apply replayed archived",
                     )
                     .await
-                {
-                    alolite_common::logger::log_error(
-                        "core::outbox",
-                        &format!("apply replayed archived: {err}"),
-                    );
-                }
-                if !self
-                    .store
-                    .matches_account_epoch(expected_uin, expected_epoch)
                 {
                     return None;
                 }

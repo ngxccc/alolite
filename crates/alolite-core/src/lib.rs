@@ -9,4 +9,5 @@ pub use core::{
     AppSettings, CallAudioMode, CoreBootstrapSnapshot, CoreEngine, CoreEngineBuilder, CoreEvent,
     CoreEventDto, CoreEventSink, CoreImageData, CoreStatus, DevDiagnosticsSnapshot,
     ImportSummaryDto, LocalHttpServerFuture, LocalHttpServerStarter, NoopEventSink,
+    StorageUsageBreakdown,
 };

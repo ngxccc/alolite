@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import path from "node:path";
 import { checkCommentHygiene } from "./checks/comment-hygiene.ts";
+import { checkFileSize } from "./checks/file-size.ts";
 import {
   checkBunWorkspaceHygiene,
   checkCrossFeatureComponentImports,
@@ -92,6 +93,7 @@ const ARCHITECTURE_CHECKS: readonly ((repoRoot: string) => ArchitectureViolation
   checkAgentsDocPointers,
   checkCommentHygiene,
   checkLoggingHygiene,
+  checkFileSize,
 ];
 
 export function runAllArchitectureChecks(repoRoot: string): ArchitectureViolation[] {

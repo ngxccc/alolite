@@ -22,4 +22,5 @@
 - [ ] `cargo test` passes locally.
 - [ ] No proprietary binaries, secrets, or generated files (`target/`, `dist/`, `session*.json`) are committed.
 - [ ] No RE code violates the Clean-Room & IP guidelines in `LEGAL.md` and `docs/standards/compliance-and-ip.md`.
+- [ ] If this is a `feat` PR touching Rust or Desktop production code, matching E2E test(s) are included per `docs/standards/e2e-testing.md` (or an explicit `E2E-Exempt: <reason>` line is provided in the PR body).
 - [ ] Documentation updated if introducing new features, flags, or configuration options.

@@ -1,33 +1,11 @@
 import { useEffect, useState } from "react";
+import { ChevronLeft, Plus, RefreshCw } from "lucide-react";
 import {
-  AlarmClock,
-  BarChart3,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  HelpCircle,
-  Lock,
-  Pencil,
-  Pin,
-  PinOff,
-  Plus,
-  RefreshCw,
-  StickyNote,
-  Trash2,
-  X,
-} from "lucide-react";
-import {
-  canManageGroupBoardItem,
-  canRsvpGroupReminder,
   canViewGroupBoardItem,
   extractPollIdFromBoardTopic,
-  formatBoardTimestamp,
-  formatReminderRelativeTime,
   isGroupOwnerOrAdmin,
 } from "@/shared/domain/board";
 import type { BoardTopic, ChatMessage, Thread } from "@/shared/types/ipc.generated";
-import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
@@ -48,9 +26,9 @@ import type { GroupBoardTab } from "@/stores/types";
 import { CreatePollDialog } from "@/shared/components/create-poll-dialog";
 import { PollCard } from "@/shared/components/poll-card";
 import { BoardItemDialog } from "@/shared/components/board-item-dialog";
-import { ReminderCalendarBadge } from "@/shared/components/reminder-calendar-badge";
 import { ReminderDetailDialog } from "@/shared/components/reminder-detail-dialog";
-import { ReminderRsvpDropdown } from "@/shared/components/reminder-rsvp-dropdown";
+import { BoardNotesTab, BoardRemindersTab } from "./group-board/notes-and-reminders-tabs";
+import { BoardPinnedTab, BoardPollsTab } from "./group-board/polls-and-pinned-tabs";
 
 interface GroupBoardPanelProps {
   thread: Thread;
@@ -290,346 +268,46 @@ export function GroupBoardPanel({ thread, onBack }: GroupBoardPanelProps) {
           ) : null}
 
           <TabsContent value="notes" className="mt-0">
-            {notes.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">Chưa có ghi chú nào</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {notes.map((note) => {
-                  const canEdit = canManageGroupBoardItem(note, permCtx);
-                  return (
-                    <div
-                      key={note.topic_id}
-                      className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/20 p-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-start gap-2">
-                          <StickyNote
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <p className="text-xs wrap-break-word text-foreground">{note.title}</p>
-                        </div>
-                        {canEdit ? (
-                          <div className="flex shrink-0 items-center gap-0.5">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={note.is_pinned ? "Bỏ ghim ghi chú" : "Ghim ghi chú"}
-                              disabled={pending}
-                              onClick={() => void handleTogglePin(note)}
-                            >
-                              {note.is_pinned ? (
-                                <PinOff className="h-3 w-3" aria-hidden="true" />
-                              ) : (
-                                <Pin className="h-3 w-3" aria-hidden="true" />
-                              )}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label="Sửa ghi chú"
-                              disabled={pending}
-                              onClick={() => openEditDialog(note)}
-                            >
-                              <Pencil className="h-3 w-3" aria-hidden="true" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label="Xóa ghi chú"
-                              disabled={pending}
-                              onClick={() => void handleRemoveTopic(note.topic_id)}
-                            >
-                              <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            </Button>
-                          </div>
-                        ) : null}
-                      </div>
-                      {note.updated_at > 0 || note.created_at > 0 ? (
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
-                          {formatBoardTimestamp(note.updated_at || note.created_at)}
-                        </span>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <BoardNotesTab
+              notes={notes}
+              permCtx={permCtx}
+              pending={pending}
+              onTogglePin={(topic) => void handleTogglePin(topic)}
+              onEdit={openEditDialog}
+              onRemove={(topicId) => void handleRemoveTopic(topicId)}
+            />
           </TabsContent>
 
           <TabsContent value="reminders" className="mt-0">
-            {reminders.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">Chưa có nhắc hẹn nào</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {reminders.map((rem) => {
-                  const canRsvp = canRsvpGroupReminder(rem);
-                  const rsvpLabel =
-                    rem.my_response === 1
-                      ? "Bạn đã phản hồi: Tham gia."
-                      : rem.my_response === 2
-                        ? "Bạn đã phản hồi: Từ chối."
-                        : "Bạn chưa phản hồi.";
-                  return (
-                    <div
-                      key={rem.topic_id}
-                      className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5 shadow-xs"
-                    >
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => setDetailTopicId(rem.topic_id)}
-                        className="flex h-auto w-full items-start justify-start gap-2.5 rounded-md p-0.5 text-left hover:bg-transparent"
-                      >
-                        <ReminderCalendarBadge ms={rem.start_time} size="sm" />
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <p className="text-xs font-semibold wrap-break-word text-foreground">
-                            {rem.title}
-                          </p>
-                          <div className="flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
-                            <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            <span className="truncate">
-                              {formatReminderRelativeTime(rem.start_time)}
-                            </span>
-                          </div>
-                          {canRsvp ? (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary tabular-nums">
-                              {rem.accept_count} người tham gia
-                              <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-muted-foreground">Chỉ mình tôi</span>
-                          )}
-                        </div>
-                      </Button>
-
-                      {canRsvp ? (
-                        <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5">
-                          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-foreground">
-                            {rem.my_response === 1 ? (
-                              <Check className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
-                            ) : rem.my_response === 2 ? (
-                              <X
-                                className="h-3 w-3 shrink-0 text-muted-foreground"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <HelpCircle
-                                className="h-3 w-3 shrink-0 text-muted-foreground"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span className="truncate">{rsvpLabel}</span>
-                          </div>
-                          <ReminderRsvpDropdown
-                            myResponse={rem.my_response}
-                            pending={pending}
-                            triggerClassName="text-[11px]"
-                            onRespond={(responseType) =>
-                              handleRespondReminder(rem.topic_id, responseType)
-                            }
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <BoardRemindersTab
+              reminders={reminders}
+              pending={pending}
+              onOpenDetail={setDetailTopicId}
+              onRespond={handleRespondReminder}
+            />
           </TabsContent>
 
           <TabsContent value="polls" className="mt-0">
-            {polls.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                Chưa có bình chọn nào
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {polls.map((pollTopic) => {
-                  const pollId = extractPollIdFromBoardTopic(pollTopic);
-                  const detail = pollId ? pollsById[pollId] : undefined;
-                  const canEdit = canManageGroupBoardItem(pollTopic, permCtx);
-                  const isClosed = detail
-                    ? detail.is_closed ||
-                      (detail.expired_time > 0 && detail.expired_time <= Date.now())
-                    : false;
-                  const question = detail?.question || pollTopic.title || "Bình chọn trong nhóm";
-                  const tsMs =
-                    pollTopic.created_at > 0 && pollTopic.created_at < 10_000_000_000
-                      ? pollTopic.created_at * 1000
-                      : pollTopic.created_at;
-
-                  return (
-                    <div
-                      key={pollTopic.topic_id}
-                      className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/20 p-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-start gap-2">
-                          <BarChart3
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
-                            aria-hidden="true"
-                          />
-                          <div className="flex min-w-0 flex-1 flex-col gap-1">
-                            <p className="text-xs font-medium wrap-break-word text-foreground">
-                              {question}
-                            </p>
-                            {detail ? (
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
-                                <Badge
-                                  variant={isClosed ? "secondary" : "outline"}
-                                  className="h-4 px-1.5 text-[10px]"
-                                >
-                                  {isClosed ? (
-                                    <span className="inline-flex items-center gap-0.5">
-                                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                                      Đã khóa
-                                    </span>
-                                  ) : (
-                                    "Đang mở"
-                                  )}
-                                </Badge>
-                                <span>{detail.total_votes} lượt chọn</span>
-                                <span>· {detail.options.length} phương án</span>
-                              </div>
-                            ) : tsMs > 0 ? (
-                              <span className="text-[11px] text-muted-foreground tabular-nums">
-                                {formatBoardTimestamp(tsMs)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        {canEdit ? (
-                          <div className="flex shrink-0 items-center gap-0.5">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={
-                                pollTopic.is_pinned ? "Bỏ ghim bình chọn" : "Ghim bình chọn"
-                              }
-                              disabled={pending}
-                              onClick={() => void handleTogglePin(pollTopic)}
-                            >
-                              {pollTopic.is_pinned ? (
-                                <PinOff className="h-3 w-3" aria-hidden="true" />
-                              ) : (
-                                <Pin className="h-3 w-3" aria-hidden="true" />
-                              )}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label="Xóa bình chọn khỏi bảng tin"
-                              disabled={pending}
-                              onClick={() => void handleRemoveTopic(pollTopic.topic_id)}
-                            >
-                              <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            </Button>
-                          </div>
-                        ) : null}
-                      </div>
-                      {pollId ? (
-                        <Button
-                          type="button"
-                          variant="link"
-                          size="xs"
-                          onClick={() => setSelectedPollId(pollId)}
-                          className="h-auto w-fit gap-0.5 px-0 py-0 text-[11px] font-medium text-primary"
-                        >
-                          Xem và bình chọn
-                          <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <BoardPollsTab
+              polls={polls}
+              pollsById={pollsById}
+              permCtx={permCtx}
+              pending={pending}
+              onTogglePin={(topic) => void handleTogglePin(topic)}
+              onRemove={(topicId) => void handleRemoveTopic(topicId)}
+              onSelectPoll={setSelectedPollId}
+            />
           </TabsContent>
 
           <TabsContent value="pinned" className="mt-0">
-            {pinnedTopics.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">Chưa có mục ghim nào</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {pinnedTopics.map((entry) => {
-                  const pollId = entry.kind === "poll" ? extractPollIdFromBoardTopic(entry) : null;
-                  return (
-                    <div
-                      key={entry.topic_id}
-                      className="flex items-start justify-between gap-2 rounded-md border border-border bg-muted/20 p-2.5"
-                    >
-                      <div className="flex min-w-0 flex-1 items-start gap-2">
-                        {entry.kind === "poll" ? (
-                          <BarChart3
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
-                            aria-hidden="true"
-                          />
-                        ) : entry.kind === "reminder" ? (
-                          <AlarmClock
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
-                            aria-hidden="true"
-                          />
-                        ) : entry.kind === "note" ? (
-                          <StickyNote
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <Pin
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                        )}
-                        <div className="flex min-w-0 flex-1 flex-col gap-1">
-                          <p className="text-xs wrap-break-word text-foreground">{entry.title}</p>
-                          {entry.kind === "poll" && pollId ? (
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="xs"
-                              onClick={() => setSelectedPollId(pollId)}
-                              className="h-auto w-fit gap-0.5 px-0 py-0 text-[11px] font-medium text-primary"
-                            >
-                              Mở bình chọn
-                              <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                            </Button>
-                          ) : entry.kind === "reminder" ? (
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="xs"
-                              onClick={() => setDetailTopicId(entry.topic_id)}
-                              className="h-auto w-fit gap-0.5 px-0 py-0 text-[11px] font-medium text-primary"
-                            >
-                              Xem nhắc hẹn
-                              <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                      {canManagePins ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label="Bỏ ghim mục này"
-                          disabled={pending}
-                          onClick={() => void handleUnpinEntry(entry.topic_id)}
-                        >
-                          <PinOff className="h-3 w-3" aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <BoardPinnedTab
+              pinnedTopics={pinnedTopics}
+              canManagePins={canManagePins}
+              pending={pending}
+              onSelectPoll={setSelectedPollId}
+              onOpenReminderDetail={setDetailTopicId}
+              onUnpin={(topicId) => void handleUnpinEntry(topicId)}
+            />
           </TabsContent>
         </div>
       </Tabs>

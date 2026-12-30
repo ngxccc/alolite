@@ -15,7 +15,55 @@ impl CoreEngine {
         }
     }
 
+    fn ensure_call_idle(&self) -> Result<(), CoreErrorDto> {
+        if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
+            return Err(CoreErrorDto::from_anyhow(
+                alolite_common::error::TypedCoreError::with_reason(
+                    alolite_common::error::CoreErrorCode::CallAlreadyActive,
+                    alolite_common::error::CoreErrorReason::CallAlreadyActive,
+                    "another call is already active",
+                )
+                .into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn dispatch_command(self: &Arc<Self>, cmd: CoreCommand) -> Result<(), CoreErrorDto> {
+        let Some(cmd) = self.try_dispatch_auth_and_sync(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_messaging(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_stickers_and_media(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_threads(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_groups(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_social(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_automation(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_calls(cmd).await? else {
+            return Ok(());
+        };
+        let Some(cmd) = self.try_dispatch_polls_and_board(cmd).await? else {
+            return Ok(());
+        };
+        self.dispatch_reminders_todos_and_profile(cmd).await
+    }
+
+    async fn try_dispatch_auth_and_sync(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
         match cmd {
             CoreCommand::RequestQr => self.request_qr().await,
             CoreCommand::LoginPassword {
@@ -74,6 +122,16 @@ impl CoreEngine {
                 self.sync_phone_messages(threads, send_phone_prompt).await;
             }
             CoreCommand::CancelPhoneSync => self.cancel_phone_sync(),
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_messaging(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::SendMessage {
                 to_id,
                 text,
@@ -128,6 +186,15 @@ impl CoreEngine {
             } => {
                 self.require_authenticated().await?;
                 self.recall_message(to_id, is_group, msg).await;
+            }
+            CoreCommand::DeleteMessage {
+                to_id,
+                is_group,
+                msg,
+                target,
+            } => {
+                self.require_authenticated().await?;
+                self.delete_message(to_id, is_group, msg, target).await?;
             }
             CoreCommand::SendSticker {
                 to_id,
@@ -186,6 +253,16 @@ impl CoreEngine {
                 self.send_attachment_bytes(to_id, is_group, file_name, bytes, caption)
                     .await;
             }
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_stickers_and_media(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::FetchStickerStore => self.fetch_sticker_store().await,
             CoreCommand::FetchOwnedStickerPacks => self.fetch_owned_sticker_packs().await,
             CoreCommand::FetchStickerPack { cate_id, name } => {
@@ -208,9 +285,7 @@ impl CoreEngine {
             } => {
                 self.search_gifs(keyword, offset, limit).await;
             }
-            CoreCommand::FetchGifCategories => {
-                self.fetch_gif_categories().await;
-            }
+            CoreCommand::FetchGifCategories => self.fetch_gif_categories().await,
             CoreCommand::FetchGifsByCategory {
                 cate_id,
                 offset,
@@ -219,6 +294,16 @@ impl CoreEngine {
                 self.fetch_gifs_by_category(cate_id, offset, limit).await;
             }
             CoreCommand::ParseLinkPreview { url } => self.parse_link_preview(&url).await,
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_threads(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::SendTyping {
                 thread_id,
                 is_group,
@@ -253,6 +338,77 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
+            CoreCommand::MarkThreadUnread {
+                thread_id,
+                is_group,
+                unread,
+            } => {
+                self.require_authenticated().await?;
+                self.mark_thread_unread(&thread_id, is_group, unread).await;
+            }
+            CoreCommand::MuteThread {
+                thread_id,
+                is_group,
+                duration_sec,
+                mute,
+            } => {
+                self.require_authenticated().await?;
+                self.mute_thread(&thread_id, is_group, duration_sec, mute)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            CoreCommand::HideThread {
+                thread_id,
+                is_group,
+                hide,
+            } => {
+                self.require_authenticated().await?;
+                self.hide_thread(&thread_id, is_group, hide)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            CoreCommand::ArchiveThread {
+                thread_id,
+                is_group,
+                archived,
+            } => {
+                self.require_authenticated().await?;
+                self.archive_thread(&thread_id, is_group, archived)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            CoreCommand::SetHiddenChatPin { pin } => {
+                self.require_authenticated().await?;
+                self.set_hidden_chat_pin(&pin).await?;
+            }
+            CoreCommand::ResetHiddenChatPin => {
+                self.require_authenticated().await?;
+                self.reset_hidden_chat_pin().await?;
+            }
+            CoreCommand::VerifyHiddenChatPin { pin } => {
+                self.require_authenticated().await?;
+                self.verify_hidden_chat_pin(&pin).await?;
+            }
+            CoreCommand::DeleteThread {
+                thread_id,
+                is_group,
+                last_cli_msg_id,
+            } => {
+                self.require_authenticated().await?;
+                self.delete_thread(&thread_id, is_group, &last_cli_msg_id)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_groups(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::CreateGroup { name, member_ids } => {
                 self.require_authenticated().await?;
                 self.create_group(name, member_ids)
@@ -328,67 +484,16 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
-            CoreCommand::MarkThreadUnread {
-                thread_id,
-                is_group,
-                unread,
-            } => {
-                self.require_authenticated().await?;
-                self.mark_thread_unread(&thread_id, is_group, unread).await;
-            }
-            CoreCommand::MuteThread {
-                thread_id,
-                is_group,
-                duration_sec,
-                mute,
-            } => {
-                self.require_authenticated().await?;
-                self.mute_thread(&thread_id, is_group, duration_sec, mute)
-                    .await
-                    .map_err(CoreErrorDto::from_anyhow)?;
-            }
-            CoreCommand::HideThread {
-                thread_id,
-                is_group,
-                hide,
-            } => {
-                self.require_authenticated().await?;
-                self.hide_thread(&thread_id, is_group, hide)
-                    .await
-                    .map_err(CoreErrorDto::from_anyhow)?;
-            }
-            CoreCommand::ArchiveThread {
-                thread_id,
-                is_group,
-                archived,
-            } => {
-                self.require_authenticated().await?;
-                self.archive_thread(&thread_id, is_group, archived)
-                    .await
-                    .map_err(CoreErrorDto::from_anyhow)?;
-            }
-            CoreCommand::SetHiddenChatPin { pin } => {
-                self.require_authenticated().await?;
-                self.set_hidden_chat_pin(&pin).await?;
-            }
-            CoreCommand::ResetHiddenChatPin => {
-                self.require_authenticated().await?;
-                self.reset_hidden_chat_pin().await?;
-            }
-            CoreCommand::VerifyHiddenChatPin { pin } => {
-                self.require_authenticated().await?;
-                self.verify_hidden_chat_pin(&pin).await?;
-            }
-            CoreCommand::DeleteThread {
-                thread_id,
-                is_group,
-                last_cli_msg_id,
-            } => {
-                self.require_authenticated().await?;
-                self.delete_thread(&thread_id, is_group, &last_cli_msg_id)
-                    .await
-                    .map_err(CoreErrorDto::from_anyhow)?;
-            }
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_social(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::LookupPhone { phone } => {
                 self.require_authenticated().await?;
                 self.lookup_phone(phone).await;
@@ -460,6 +565,16 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.dismiss_recommendation(user_id).await;
             }
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_automation(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::DownloadFile {
                 url,
                 file_name,
@@ -541,22 +656,23 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_calls(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::StartCall {
                 peer_id,
                 peer_name,
                 peer_avatar,
             } => {
                 self.require_authenticated().await?;
-                if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
-                    return Err(CoreErrorDto::from_anyhow(
-                        alolite_common::error::TypedCoreError::with_reason(
-                            alolite_common::error::CoreErrorCode::CallAlreadyActive,
-                            alolite_common::error::CoreErrorReason::CallAlreadyActive,
-                            "another call is already active",
-                        )
-                        .into(),
-                    ));
-                }
+                self.ensure_call_idle()?;
                 self.start_call(peer_id, peer_name, peer_avatar)
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
@@ -567,16 +683,7 @@ impl CoreEngine {
                 peer_avatar,
             } => {
                 self.require_authenticated().await?;
-                if self.call_snapshot().phase != crate::core::events::CallPhase::Idle {
-                    return Err(CoreErrorDto::from_anyhow(
-                        alolite_common::error::TypedCoreError::with_reason(
-                            alolite_common::error::CoreErrorCode::CallAlreadyActive,
-                            alolite_common::error::CoreErrorReason::CallAlreadyActive,
-                            "another call is already active",
-                        )
-                        .into(),
-                    ));
-                }
+                self.ensure_call_idle()?;
                 self.start_video_call(peer_id, peer_name, peer_avatar)
                     .await
                     .map_err(CoreErrorDto::from_anyhow)?;
@@ -639,15 +746,32 @@ impl CoreEngine {
                     .map_err(CoreErrorDto::from_anyhow)?;
             }
             CoreCommand::StopCallMicTest => self.stop_call_mic_test(),
-            CoreCommand::DeleteMessage {
-                to_id,
-                is_group,
-                msg,
-                target,
+            CoreCommand::StartGroupCall {
+                group_id,
+                call_id,
+                member_ids,
+                is_video,
             } => {
                 self.require_authenticated().await?;
-                self.delete_message(to_id, is_group, msg, target).await?;
+                self.start_group_call(group_id, call_id, member_ids, is_video)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
             }
+            CoreCommand::LeaveGroupCall { group_id, call_id } => {
+                self.leave_group_call(&group_id, call_id)
+                    .await
+                    .map_err(CoreErrorDto::from_anyhow)?;
+            }
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn try_dispatch_polls_and_board(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<Option<CoreCommand>, CoreErrorDto> {
+        match cmd {
             CoreCommand::CreatePoll { request } => {
                 self.require_authenticated().await?;
                 let _ = self.create_poll(request).await?;
@@ -729,6 +853,16 @@ impl CoreEngine {
                 self.require_authenticated().await?;
                 self.unpin_message(thread_id, is_group, msg).await?;
             }
+            other => return Ok(Some(other)),
+        }
+        Ok(None)
+    }
+
+    async fn dispatch_reminders_todos_and_profile(
+        self: &Arc<Self>,
+        cmd: CoreCommand,
+    ) -> Result<(), CoreErrorDto> {
+        match cmd {
             CoreCommand::ListOneOnOneReminders { thread_id } => {
                 self.require_authenticated().await?;
                 let _ = self.list_oneone_reminders(thread_id).await?;
@@ -793,6 +927,7 @@ impl CoreEngine {
             } => {
                 self.report_user(user_id, reason, content).await?;
             }
+            _ => unreachable!("all CoreCommand variants handled by sub-dispatchers"),
         }
         Ok(())
     }

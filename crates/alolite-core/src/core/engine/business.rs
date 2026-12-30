@@ -250,120 +250,73 @@ impl CoreEngine {
             .and_then(|s| s.login.as_ref().map(|l| l.uin.clone()))
             .unwrap_or_default();
         let epoch = self.store.current_epoch();
-        match cmd {
+        let event = match cmd {
             BusinessCommand::GetBizAccount {
                 request_id,
                 friend_id,
-            } => {
-                let profile = self.get_biz_account(&friend_id).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::BizAccountLoaded {
-                        request_id,
-                        profile,
-                    },
-                );
-            }
+            } => BusinessEvent::BizAccountLoaded {
+                request_id,
+                profile: self.get_biz_account(&friend_id).await?,
+            },
             BusinessCommand::RegisterCatalog { request_id, enable } => {
                 self.register_catalog(enable).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::CatalogRegistered { request_id, enable },
-                );
+                BusinessEvent::CatalogRegistered { request_id, enable }
             }
-            BusinessCommand::ListCatalogs { request_id, query } => {
-                let page = self.list_catalogs(query).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::CatalogsLoaded { request_id, page },
-                );
-            }
+            BusinessCommand::ListCatalogs { request_id, query } => BusinessEvent::CatalogsLoaded {
+                request_id,
+                page: self.list_catalogs(query).await?,
+            },
             BusinessCommand::CreateCatalog {
                 request_id,
                 catalog_name,
                 catalog_photo,
-            } => {
-                let result = self
+            } => BusinessEvent::CatalogMutated {
+                request_id,
+                result: self
                     .create_catalog(&catalog_name, catalog_photo.as_deref())
-                    .await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::CatalogMutated { request_id, result },
-                );
-            }
+                    .await?,
+            },
             BusinessCommand::UpdateCatalog {
                 request_id,
                 catalog_id,
                 catalog_name,
                 catalog_photo,
-            } => {
-                let result = self
+            } => BusinessEvent::CatalogMutated {
+                request_id,
+                result: self
                     .update_catalog(&catalog_id, &catalog_name, catalog_photo.as_deref())
-                    .await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::CatalogMutated { request_id, result },
-                );
-            }
+                    .await?,
+            },
             BusinessCommand::DeleteCatalog {
                 request_id,
                 catalog_id,
-            } => {
-                let deleted = self.delete_catalog(&catalog_id).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::CatalogDeleted {
-                        request_id,
-                        catalog_id: deleted,
-                    },
-                );
-            }
+            } => BusinessEvent::CatalogDeleted {
+                request_id,
+                catalog_id: self.delete_catalog(&catalog_id).await?,
+            },
             BusinessCommand::ListProducts { request_id, query } => {
                 let catalog_id = query.catalog_id.trim().to_string();
-                let page = self.list_products(query).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::ProductsLoaded {
-                        request_id,
-                        catalog_id,
-                        page,
-                    },
-                );
+                BusinessEvent::ProductsLoaded {
+                    request_id,
+                    catalog_id,
+                    page: self.list_products(query).await?,
+                }
             }
             BusinessCommand::ViewProduct {
                 request_id,
                 product_id,
-            } => {
-                let item = self.view_product(&product_id).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::ProductLoaded { request_id, item },
-                );
-            }
-            BusinessCommand::CreateProduct { request_id, draft } => {
-                let result = self.create_product(draft).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::ProductMutated { request_id, result },
-                );
-            }
-            BusinessCommand::UpdateProduct { request_id, input } => {
-                let result = self.update_product(input).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::ProductMutated { request_id, result },
-                );
-            }
+            } => BusinessEvent::ProductLoaded {
+                request_id,
+                item: self.view_product(&product_id).await?,
+            },
+            BusinessCommand::CreateProduct { request_id, draft } => BusinessEvent::ProductMutated {
+                request_id,
+                result: self.create_product(draft).await?,
+            },
+            BusinessCommand::UpdateProduct { request_id, input } => BusinessEvent::ProductMutated {
+                request_id,
+                result: self.update_product(input).await?,
+            },
             BusinessCommand::DeleteProducts {
                 request_id,
                 catalog_id,
@@ -371,27 +324,22 @@ impl CoreEngine {
             } => {
                 let trimmed_cid = catalog_id.trim().to_string();
                 let result = self.delete_products(&trimmed_cid, product_ids).await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::ProductsDeleted {
-                        request_id,
-                        catalog_id: trimmed_cid,
-                        result,
-                    },
-                );
+                BusinessEvent::ProductsDeleted {
+                    request_id,
+                    catalog_id: trimmed_cid,
+                    result,
+                }
             }
             BusinessCommand::UploadProductPhoto { request_id, path } => {
-                let photo = self
-                    .upload_product_photo_from_path(PathBuf::from(path))
-                    .await?;
-                self.emit_business_event(
-                    &uin,
-                    epoch,
-                    BusinessEvent::ProductPhotoUploaded { request_id, photo },
-                );
+                BusinessEvent::ProductPhotoUploaded {
+                    request_id,
+                    photo: self
+                        .upload_product_photo_from_path(PathBuf::from(path))
+                        .await?,
+                }
             }
-        }
+        };
+        self.emit_business_event(&uin, epoch, event);
         Ok(())
     }
 }

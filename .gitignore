@@ -29,6 +29,7 @@ theme.json
 
 # Packet captures & test lab dumps
 *.flow
+*.har
 test_lab/
 
 # Documentation build artifacts

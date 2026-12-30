@@ -262,103 +262,105 @@ pub(super) struct AudioThreadsConfig {
 }
 
 #[cfg(alolite_call_native)]
-pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread::JoinHandle<()>> {
-    use std::sync::atomic::AtomicI32;
+struct CaptureThreadArgs {
+    init_mic: Option<String>,
+    muted: Arc<AtomicBool>,
+    held: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    reopen_mic: Arc<AtomicBool>,
+    pending_devices: Arc<StdMutex<(Option<String>, Option<String>)>>,
+    mic_volume_pct: Arc<AtomicU8>,
+    auto_mic_agc: Arc<AtomicBool>,
+    ai_noise_suppression: Arc<AtomicBool>,
+    live_mic_level: Arc<AtomicU8>,
+    live_mic_gain_pct: Arc<AtomicU8>,
+    tx_up: mpsc::Sender<[i16; FRAME_SAMPLES]>,
+    apm: Option<Arc<StdMutex<crate::Apm>>>,
+    cap_latency_ms: Arc<std::sync::atomic::AtomicI32>,
+    far_active: Arc<AtomicBool>,
+    cap_wav_tx: Option<std::sync::mpsc::SyncSender<crate::wav_dump::WavDumpMsg>>,
+}
 
-    use crate::{
-        media_timer, normalize_device_id, teardown,
-        wav_dump::{self, WavDumpMsg},
-        Apm, AudioLeveler, LevelerConfig, NativeCapture, NativePlayback, PcmGainLimiter,
-        PopOutcome, CHANNELS, SAMPLE_RATE_HZ,
-    };
+#[cfg(alolite_call_native)]
+fn open_native_capture(mic: Option<&str>) -> Option<crate::NativeCapture> {
+    use crate::{normalize_device_id, NativeCapture};
+    match NativeCapture::open(normalize_device_id(mic)) {
+        Ok(c) => {
+            alolite_common::logger::call_debug(&format!(
+                "[DEBUG-call] capture_open ok mic={:?}",
+                normalize_device_id(mic)
+            ));
+            Some(c)
+        }
+        Err(e) => {
+            alolite_common::logger::call_debug(&format!(
+                "[DEBUG-call] capture_open FAILED mic={:?} err={e}",
+                normalize_device_id(mic)
+            ));
+            alolite_common::logger::log_error(
+                "call::audio",
+                &format!("NativeCapture open failed: {e}"),
+            );
+            None
+        }
+    }
+}
 
-    let AudioThreadsConfig {
-        call_id,
+#[cfg(alolite_call_native)]
+fn open_native_playback(spk: Option<&str>) -> Option<crate::NativePlayback> {
+    use crate::{normalize_device_id, NativePlayback};
+    match NativePlayback::open(normalize_device_id(spk)) {
+        Ok(p) => {
+            alolite_common::logger::call_debug(&format!(
+                "[DEBUG-call] playback_open ok spk={:?}",
+                normalize_device_id(spk)
+            ));
+            Some(p)
+        }
+        Err(e) => {
+            alolite_common::logger::call_debug(&format!(
+                "[DEBUG-call] playback_open FAILED spk={:?} err={e}",
+                normalize_device_id(spk)
+            ));
+            alolite_common::logger::log_error(
+                "call::audio",
+                &format!("NativePlayback open failed: {e}"),
+            );
+            None
+        }
+    }
+}
+
+#[cfg(alolite_call_native)]
+fn spawn_capture_thread(args: CaptureThreadArgs) -> std::thread::JoinHandle<()> {
+    use crate::{media_timer, teardown, wav_dump::WavDumpMsg, NativeCapture};
+
+    let CaptureThreadArgs {
+        init_mic,
         muted,
         held,
         stop,
         reopen_mic,
-        reopen_spk,
         pending_devices,
         mic_volume_pct,
-        speaker_volume_pct,
         auto_mic_agc,
-        auto_speaker_agc,
         ai_noise_suppression,
         live_mic_level,
-        live_spk_level,
         live_mic_gain_pct,
-        live_spk_gain_pct,
         tx_up,
-        neteq,
-        dump_dir,
-    } = config;
+        apm,
+        cap_latency_ms,
+        far_active,
+        cap_wav_tx,
+    } = args;
 
-    let (cap_wav_tx, pb_wav_tx, wav_handle) = match wav_dump::start_from_env(call_id, &dump_dir) {
-        Some((c, p, h)) => (Some(c), Some(p), Some(h)),
-        None => (None, None, None),
-    };
-
-    let apm: Option<Arc<StdMutex<Apm>>> =
-        match Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, true, true, true) {
-            Ok(a) => {
-                alolite_common::logger::call_debug(
-                    "[DEBUG-call] webrtc_apm enabled (AEC+NS+HPF+AGC)",
-                );
-                Some(Arc::new(StdMutex::new(a)))
-            }
-            Err(e) => {
-                alolite_common::logger::call_debug(&format!(
-                    "[DEBUG-call] webrtc_apm unavailable: {e}"
-                ));
-                None
-            }
-        };
-
-    let cap_latency_ms = Arc::new(AtomicI32::new(20));
-    let pb_latency_ms = Arc::new(AtomicI32::new(60));
-    let far_active = Arc::new(AtomicBool::new(false));
-
-    let (init_mic, init_spk) = pending_devices
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-
-    let cap_stop = Arc::clone(&stop);
-    let cap_held = Arc::clone(&held);
-    let cap_pending = Arc::clone(&pending_devices);
-    let cap_apm = apm.as_ref().map(Arc::clone);
-    let cap_lat_out = Arc::clone(&cap_latency_ms);
-    let cap_far_active = Arc::clone(&far_active);
     let cap_thread_guard = teardown::track_thread();
-    let cap_handle = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let _thread_guard = cap_thread_guard;
         let _media_timer = media_timer::acquire();
-        let open_cap = |mic: Option<&str>| -> Option<NativeCapture> {
-            match NativeCapture::open(normalize_device_id(mic)) {
-                Ok(c) => {
-                    alolite_common::logger::call_debug(&format!(
-                        "[DEBUG-call] capture_open ok mic={:?}",
-                        normalize_device_id(mic)
-                    ));
-                    Some(c)
-                }
-                Err(e) => {
-                    alolite_common::logger::call_debug(&format!(
-                        "[DEBUG-call] capture_open FAILED mic={:?} err={e}",
-                        normalize_device_id(mic)
-                    ));
-                    alolite_common::logger::log_error(
-                        "call::audio",
-                        &format!("NativeCapture open failed: {e}"),
-                    );
-                    None
-                }
-            }
-        };
 
-        let mut capture = open_cap(init_mic.as_deref());
-        let mut capture_dsp = CaptureDspPipeline::new(cap_apm, Some(Arc::clone(&cap_far_active)));
+        let mut capture = open_native_capture(init_mic.as_deref());
+        let mut capture_dsp = CaptureDspPipeline::new(apm, Some(Arc::clone(&far_active)));
         let mut cap_buf = [0i16; FRAME_SAMPLES];
         let silence = [0i16; FRAME_SAMPLES];
         let mut last_stats_at = std::time::Instant::now();
@@ -368,16 +370,16 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
         let mut cap_max_ms: u128 = 0;
         let mut tx_up_drop: u64 = 0;
 
-        while !cap_stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) {
             if reopen_mic.swap(false, Ordering::AcqRel) {
-                let mic = cap_pending
+                let mic = pending_devices
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .0
                     .clone();
                 drop(capture);
                 capture_dsp.reset();
-                capture = open_cap(mic.as_deref());
+                capture = open_native_capture(mic.as_deref());
             }
 
             let t0 = std::time::Instant::now();
@@ -402,7 +404,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                 }
             };
 
-            if read_ok && !cap_held.load(Ordering::Relaxed) {
+            if read_ok && !held.load(Ordering::Relaxed) {
                 cap_ok += 1;
                 cap_max_ms = cap_max_ms.max(t0.elapsed().as_millis());
                 let raw_buf = cap_buf;
@@ -445,7 +447,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
             if last_stats_at.elapsed() >= Duration::from_secs(1) {
                 if let Some(us) = capture.as_ref().and_then(NativeCapture::latency_us) {
                     let ms = i32::try_from((us / 1000).min(200)).unwrap_or(20);
-                    cap_lat_out.store(ms, Ordering::Relaxed);
+                    cap_latency_ms.store(ms, Ordering::Relaxed);
                 }
                 alolite_common::logger::call_debug(&format!(
                     "[DEBUG-call] capture_stats cap_ok={cap_ok} cap_err={cap_err} cap_peak={cap_peak} cap_max_ms={cap_max_ms} tx_up_drop={tx_up_drop}"
@@ -458,44 +460,178 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                 tx_up_drop = 0;
             }
         }
-    });
+    })
+}
 
-    let pb_pending = Arc::clone(&pending_devices);
+#[cfg(alolite_call_native)]
+struct PlaybackThreadArgs {
+    init_spk: Option<String>,
+    held: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    reopen_spk: Arc<AtomicBool>,
+    pending_devices: Arc<StdMutex<(Option<String>, Option<String>)>>,
+    speaker_volume_pct: Arc<AtomicU8>,
+    auto_speaker_agc: Arc<AtomicBool>,
+    live_spk_level: Arc<AtomicU8>,
+    live_spk_gain_pct: Arc<AtomicU8>,
+    neteq: Arc<StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>>,
+    apm: Option<Arc<StdMutex<crate::Apm>>>,
+    cap_latency_ms: Arc<std::sync::atomic::AtomicI32>,
+    pb_latency_ms: Arc<std::sync::atomic::AtomicI32>,
+    far_active: Arc<AtomicBool>,
+    pb_wav_tx: Option<std::sync::mpsc::SyncSender<crate::wav_dump::WavDumpMsg>>,
+}
+
+#[cfg(alolite_call_native)]
+fn apply_speaker_gain(
+    play_buf: &mut [i16; FRAME_SAMPLES],
+    auto_speaker_agc: &AtomicBool,
+    speaker_volume_pct: &AtomicU8,
+    spk_leveler: &mut crate::AudioLeveler,
+    spk_limiter: &mut crate::PcmGainLimiter,
+    live_spk_gain_pct: &AtomicU8,
+    live_spk_level: &AtomicU8,
+) {
+    if auto_speaker_agc.load(Ordering::Relaxed) {
+        spk_leveler.process(play_buf);
+        spk_limiter.limit_unity(play_buf);
+        live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
+    } else {
+        let pct = speaker_volume_pct.load(Ordering::Relaxed);
+        spk_limiter.process_pct(play_buf, pct);
+        live_spk_gain_pct.store(pct, Ordering::Relaxed);
+    }
+    live_spk_level.store(pcm_level_pct(play_buf), Ordering::Relaxed);
+}
+
+#[cfg(alolite_call_native)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pops and post-processes one playback frame from NetEq"
+)]
+fn pop_playback_frame(
+    held: &AtomicBool,
+    neteq: &StdMutex<NetEq<Box<dyn OpusDecoderBackend>>>,
+    play_buf: &mut [i16; FRAME_SAMPLES],
+    auto_speaker_agc: &AtomicBool,
+    speaker_volume_pct: &AtomicU8,
+    spk_leveler: &mut crate::AudioLeveler,
+    spk_limiter: &mut crate::PcmGainLimiter,
+    live_spk_gain_pct: &AtomicU8,
+    live_spk_level: &AtomicU8,
+    far_active: &AtomicBool,
+    last_far_speech: &mut std::time::Instant,
+    play_ok: &mut u64,
+    play_plc: &mut u64,
+    play_buf_wait: &mut u64,
+    play_err: &mut u64,
+    play_peak: &mut i32,
+) -> [i16; FRAME_SAMPLES] {
+    use crate::PopOutcome;
+    let silence = [0i16; FRAME_SAMPLES];
+    if held.load(Ordering::Relaxed) {
+        spk_limiter.reset();
+        far_active.store(false, Ordering::Relaxed);
+        live_spk_level.store(0, Ordering::Relaxed);
+        return silence;
+    }
+    let outcome = neteq
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pop_frame(play_buf);
+    match outcome {
+        Ok(PopOutcome::Decoded { .. } | PopOutcome::Carry | PopOutcome::FecRecovered) => {
+            *play_ok += 1;
+            apply_speaker_gain(
+                play_buf,
+                auto_speaker_agc,
+                speaker_volume_pct,
+                spk_leveler,
+                spk_limiter,
+                live_spk_gain_pct,
+                live_spk_level,
+            );
+            let sum_sq: i64 = play_buf.iter().map(|&v| i64::from(v) * i64::from(v)).sum();
+            if sum_sq / FRAME_SAMPLES as i64 > 100_000 {
+                *last_far_speech = std::time::Instant::now();
+                far_active.store(true, Ordering::Relaxed);
+            } else if last_far_speech.elapsed() >= Duration::from_millis(300) {
+                far_active.store(false, Ordering::Relaxed);
+            }
+            for &s in play_buf.iter() {
+                *play_peak = (*play_peak).max((s as i32).abs());
+            }
+            *play_buf
+        }
+        Ok(PopOutcome::Plc) => {
+            *play_plc += 1;
+            apply_speaker_gain(
+                play_buf,
+                auto_speaker_agc,
+                speaker_volume_pct,
+                spk_leveler,
+                spk_limiter,
+                live_spk_gain_pct,
+                live_spk_level,
+            );
+            *play_buf
+        }
+        Ok(PopOutcome::Buffering) => {
+            *play_buf_wait += 1;
+            live_spk_level.store(0, Ordering::Relaxed);
+            if last_far_speech.elapsed() >= Duration::from_millis(300) {
+                far_active.store(false, Ordering::Relaxed);
+            }
+            spk_limiter.finish_pcm().unwrap_or(silence)
+        }
+        Err(e) => {
+            *play_err += 1;
+            live_spk_level.store(0, Ordering::Relaxed);
+            if *play_err == 1 {
+                alolite_common::logger::call_debug(&format!("[DEBUG-call] neteq_pop_err err={e}"));
+            }
+            silence
+        }
+    }
+}
+
+#[cfg(alolite_call_native)]
+fn spawn_playback_thread(args: PlaybackThreadArgs) -> std::thread::JoinHandle<()> {
+    use crate::{
+        media_timer, teardown, wav_dump::WavDumpMsg, AudioLeveler, LevelerConfig, NativePlayback,
+        PcmGainLimiter,
+    };
+
+    let PlaybackThreadArgs {
+        init_spk,
+        held,
+        stop,
+        reopen_spk,
+        pending_devices,
+        speaker_volume_pct,
+        auto_speaker_agc,
+        live_spk_level,
+        live_spk_gain_pct,
+        neteq,
+        apm,
+        cap_latency_ms,
+        pb_latency_ms,
+        far_active,
+        pb_wav_tx,
+    } = args;
+
     let pb_thread_guard = teardown::track_thread();
-    let pb_handle = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let _thread_guard = pb_thread_guard;
         let _media_timer = media_timer::acquire();
-        let open_pb = |spk: Option<&str>| -> Option<NativePlayback> {
-            match NativePlayback::open(normalize_device_id(spk)) {
-                Ok(p) => {
-                    alolite_common::logger::call_debug(&format!(
-                        "[DEBUG-call] playback_open ok spk={:?}",
-                        normalize_device_id(spk)
-                    ));
-                    Some(p)
-                }
-                Err(e) => {
-                    alolite_common::logger::call_debug(&format!(
-                        "[DEBUG-call] playback_open FAILED spk={:?} err={e}",
-                        normalize_device_id(spk)
-                    ));
-                    alolite_common::logger::log_error(
-                        "call::audio",
-                        &format!("NativePlayback open failed: {e}"),
-                    );
-                    None
-                }
-            }
-        };
 
-        let mut playback = open_pb(init_spk.as_deref());
+        let mut playback = open_native_playback(init_spk.as_deref());
         let mut spk_leveler = AudioLeveler::new(LevelerConfig::speaker(), None);
         let mut spk_limiter = PcmGainLimiter::default();
         let mut last_far_speech = std::time::Instant::now()
             .checked_sub(Duration::from_secs(1))
             .unwrap_or_else(std::time::Instant::now);
         let mut play_buf = [0i16; FRAME_SAMPLES];
-        let silence = [0i16; FRAME_SAMPLES];
         let mut last_stats_at = std::time::Instant::now();
         let mut play_ok: u64 = 0;
         let mut play_plc: u64 = 0;
@@ -506,88 +642,34 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
 
         while !stop.load(Ordering::Relaxed) {
             if reopen_spk.swap(false, Ordering::AcqRel) {
-                let spk = pb_pending
+                let spk = pending_devices
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .1
                     .clone();
                 drop(playback);
                 spk_limiter.reset();
-                playback = open_pb(spk.as_deref());
+                playback = open_native_playback(spk.as_deref());
             }
 
-            let frame = if held.load(Ordering::Relaxed) {
-                spk_limiter.reset();
-                far_active.store(false, Ordering::Relaxed);
-                live_spk_level.store(0, Ordering::Relaxed);
-                silence
-            } else {
-                let outcome = {
-                    let mut g = neteq.lock().unwrap_or_else(|e| e.into_inner());
-                    g.pop_frame(&mut play_buf)
-                };
-                match outcome {
-                    Ok(
-                        PopOutcome::Decoded { .. } | PopOutcome::Carry | PopOutcome::FecRecovered,
-                    ) => {
-                        play_ok += 1;
-                        if auto_speaker_agc.load(Ordering::Relaxed) {
-                            spk_leveler.process(&mut play_buf);
-                            spk_limiter.limit_unity(&mut play_buf);
-                            live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
-                        } else {
-                            let pct = speaker_volume_pct.load(Ordering::Relaxed);
-                            spk_limiter.process_pct(&mut play_buf, pct);
-                            live_spk_gain_pct.store(pct, Ordering::Relaxed);
-                        }
-                        live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
-                        let sum_sq: i64 =
-                            play_buf.iter().map(|&v| i64::from(v) * i64::from(v)).sum();
-                        if sum_sq / FRAME_SAMPLES as i64 > 100_000 {
-                            last_far_speech = std::time::Instant::now();
-                            far_active.store(true, Ordering::Relaxed);
-                        } else if last_far_speech.elapsed() >= Duration::from_millis(300) {
-                            far_active.store(false, Ordering::Relaxed);
-                        }
-                        for &s in &play_buf {
-                            play_peak = play_peak.max((s as i32).abs());
-                        }
-                        play_buf
-                    }
-                    Ok(PopOutcome::Plc) => {
-                        play_plc += 1;
-                        if auto_speaker_agc.load(Ordering::Relaxed) {
-                            spk_leveler.process(&mut play_buf);
-                            spk_limiter.limit_unity(&mut play_buf);
-                            live_spk_gain_pct.store(spk_leveler.gain_pct(), Ordering::Relaxed);
-                        } else {
-                            let pct = speaker_volume_pct.load(Ordering::Relaxed);
-                            spk_limiter.process_pct(&mut play_buf, pct);
-                            live_spk_gain_pct.store(pct, Ordering::Relaxed);
-                        }
-                        live_spk_level.store(pcm_level_pct(&play_buf), Ordering::Relaxed);
-                        play_buf
-                    }
-                    Ok(PopOutcome::Buffering) => {
-                        play_buf_wait += 1;
-                        live_spk_level.store(0, Ordering::Relaxed);
-                        if last_far_speech.elapsed() >= Duration::from_millis(300) {
-                            far_active.store(false, Ordering::Relaxed);
-                        }
-                        spk_limiter.finish_pcm().unwrap_or(silence)
-                    }
-                    Err(e) => {
-                        play_err += 1;
-                        live_spk_level.store(0, Ordering::Relaxed);
-                        if play_err == 1 {
-                            alolite_common::logger::call_debug(&format!(
-                                "[DEBUG-call] neteq_pop_err err={e}"
-                            ));
-                        }
-                        silence
-                    }
-                }
-            };
+            let frame = pop_playback_frame(
+                &held,
+                &neteq,
+                &mut play_buf,
+                &auto_speaker_agc,
+                &speaker_volume_pct,
+                &mut spk_leveler,
+                &mut spk_limiter,
+                &live_spk_gain_pct,
+                &live_spk_level,
+                &far_active,
+                &mut last_far_speech,
+                &mut play_ok,
+                &mut play_plc,
+                &mut play_buf_wait,
+                &mut play_err,
+                &mut play_peak,
+            );
 
             if let Some(ref tx) = pb_wav_tx {
                 let _ = tx.try_send(WavDumpMsg::Render(frame));
@@ -613,9 +695,7 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                         play_max_ms = play_max_ms.max(t1.elapsed().as_millis());
                     }
                 }
-                None => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                None => std::thread::sleep(Duration::from_millis(20)),
             }
 
             if last_stats_at.elapsed() >= Duration::from_secs(1) {
@@ -643,6 +723,80 @@ pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread
                 play_max_ms = 0;
             }
         }
+    })
+}
+
+#[cfg(alolite_call_native)]
+pub(super) fn spawn_audio_threads(config: AudioThreadsConfig) -> Vec<std::thread::JoinHandle<()>> {
+    use std::sync::atomic::AtomicI32;
+
+    use crate::{wav_dump, Apm, CHANNELS, SAMPLE_RATE_HZ};
+
+    let (cap_wav_tx, pb_wav_tx, wav_handle) =
+        match wav_dump::start_from_env(config.call_id, &config.dump_dir) {
+            Some((c, p, h)) => (Some(c), Some(p), Some(h)),
+            None => (None, None, None),
+        };
+
+    let apm: Option<Arc<StdMutex<Apm>>> =
+        match Apm::new(SAMPLE_RATE_HZ as i32, CHANNELS as i32, true, true, true) {
+            Ok(a) => {
+                alolite_common::logger::call_debug(
+                    "[DEBUG-call] webrtc_apm enabled (AEC+NS+HPF+AGC)",
+                );
+                Some(Arc::new(StdMutex::new(a)))
+            }
+            Err(e) => {
+                alolite_common::logger::call_debug(&format!(
+                    "[DEBUG-call] webrtc_apm unavailable: {e}"
+                ));
+                None
+            }
+        };
+
+    let cap_latency_ms = Arc::new(AtomicI32::new(20));
+    let pb_latency_ms = Arc::new(AtomicI32::new(60));
+    let far_active = Arc::new(AtomicBool::new(false));
+    let (init_mic, init_spk) = config
+        .pending_devices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+
+    let cap_handle = spawn_capture_thread(CaptureThreadArgs {
+        init_mic,
+        muted: config.muted,
+        held: Arc::clone(&config.held),
+        stop: Arc::clone(&config.stop),
+        reopen_mic: config.reopen_mic,
+        pending_devices: Arc::clone(&config.pending_devices),
+        mic_volume_pct: config.mic_volume_pct,
+        auto_mic_agc: config.auto_mic_agc,
+        ai_noise_suppression: config.ai_noise_suppression,
+        live_mic_level: config.live_mic_level,
+        live_mic_gain_pct: config.live_mic_gain_pct,
+        tx_up: config.tx_up,
+        apm: apm.as_ref().map(Arc::clone),
+        cap_latency_ms: Arc::clone(&cap_latency_ms),
+        far_active: Arc::clone(&far_active),
+        cap_wav_tx,
+    });
+    let pb_handle = spawn_playback_thread(PlaybackThreadArgs {
+        init_spk,
+        held: config.held,
+        stop: config.stop,
+        reopen_spk: config.reopen_spk,
+        pending_devices: config.pending_devices,
+        speaker_volume_pct: config.speaker_volume_pct,
+        auto_speaker_agc: config.auto_speaker_agc,
+        live_spk_level: config.live_spk_level,
+        live_spk_gain_pct: config.live_spk_gain_pct,
+        neteq: config.neteq,
+        apm,
+        cap_latency_ms,
+        pb_latency_ms,
+        far_active,
+        pb_wav_tx,
     });
 
     let mut handles = vec![cap_handle, pb_handle];

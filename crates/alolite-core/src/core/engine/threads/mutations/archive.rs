@@ -59,61 +59,21 @@ impl CoreEngine {
         {
             Ok(update_ack) => {
                 ensure_ack_ok(update_ack.ack.clone(), "Chuyển mục hội thoại")?;
-                if !self
-                    .store
-                    .matches_account_epoch(&expected_uin, expected_epoch)
-                {
-                    return Ok(());
-                }
-                need_resync = update_ack.need_resync;
-                alolite_common::logger::log_tag(
-                    "core::archived",
-                    alolite_common::logger::LogLevel::Info,
-                    &format!(
-                        "command_id=12077 local_version={local_version} server_version={} need_resync={need_resync}",
-                        update_ack.version
-                    ),
-                );
-                if !need_resync && update_ack.version > local_version {
-                    match self
-                        .store
-                        .save_archived_list_version_for(
-                            &expected_uin,
-                            expected_epoch,
-                            update_ack.version,
-                        )
-                        .await
-                    {
-                        Ok(()) => {}
-                        Err(StoreError::StaleEpoch) => return Ok(()),
-                        Err(StoreError::Storage(err)) => {
-                            alolite_common::logger::log_error(
-                                "core::archived",
-                                &format!("save archived version: {err}"),
-                            );
-                        }
-                    }
-                }
-                match self
-                    .store
-                    .delete_outbox_mutation_if_older_for(
+                let Some(resync) = self
+                    .persist_archived_ack(
                         &expected_uin,
                         expected_epoch,
+                        local_version,
+                        update_ack.version,
+                        update_ack.need_resync,
                         entity_id,
-                        OutboxOp::SetArchived,
                         client_ts_ms,
                     )
                     .await
-                {
-                    Ok(_) => {}
-                    Err(StoreError::StaleEpoch) => return Ok(()),
-                    Err(StoreError::Storage(err)) => {
-                        alolite_common::logger::log_error(
-                            "core::outbox",
-                            &format!("clear archived outbox: {err}"),
-                        );
-                    }
-                }
+                else {
+                    return Ok(());
+                };
+                need_resync = resync;
             }
             Err(err) if is_transient_offline_error(&err) => {
                 if !self
@@ -183,6 +143,72 @@ impl CoreEngine {
                 .await;
         }
         Ok(())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "persists archived-list version and clears matching outbox entry for an account epoch"
+    )]
+    async fn persist_archived_ack(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        local_version: i64,
+        server_version: i64,
+        need_resync: bool,
+        entity_id: String,
+        client_ts_ms: i64,
+    ) -> Option<bool> {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return None;
+        }
+        alolite_common::logger::log_tag(
+            "core::archived",
+            alolite_common::logger::LogLevel::Info,
+            &format!(
+                "command_id=12077 local_version={local_version} server_version={server_version} need_resync={need_resync}",
+            ),
+        );
+        if !need_resync && server_version > local_version {
+            match self
+                .store
+                .save_archived_list_version_for(expected_uin, expected_epoch, server_version)
+                .await
+            {
+                Ok(()) => {}
+                Err(StoreError::StaleEpoch) => return None,
+                Err(StoreError::Storage(err)) => {
+                    alolite_common::logger::log_error(
+                        "core::archived",
+                        &format!("save archived version: {err}"),
+                    );
+                }
+            }
+        }
+        match self
+            .store
+            .delete_outbox_mutation_if_older_for(
+                expected_uin,
+                expected_epoch,
+                entity_id,
+                OutboxOp::SetArchived,
+                client_ts_ms,
+            )
+            .await
+        {
+            Ok(_) => Some(need_resync),
+            Err(StoreError::StaleEpoch) => None,
+            Err(StoreError::Storage(err)) => {
+                alolite_common::logger::log_error(
+                    "core::outbox",
+                    &format!("clear archived outbox: {err}"),
+                );
+                Some(need_resync)
+            }
+        }
     }
 
     pub(in crate::core::engine) async fn sync_archived_conversations(

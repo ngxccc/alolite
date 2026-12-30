@@ -216,7 +216,7 @@ pub fn merge_untracked_snapshot(
     }
 }
 
-pub fn legacy_emojis(summaries: &[ReactionSummary]) -> Vec<String> {
+pub fn active_emojis(summaries: &[ReactionSummary]) -> Vec<String> {
     summaries
         .iter()
         .filter(|s| s.count > 0)

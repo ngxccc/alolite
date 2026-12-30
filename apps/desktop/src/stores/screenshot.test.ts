@@ -171,8 +171,8 @@ describe("screenshot staging and attachment store lifecycle (QC-1, QC-2, QC-5)",
       captureRegionScreenshot: captureMock,
     });
 
-    const first = triggerRegionScreenshot();
-    const second = triggerRegionScreenshot();
+    const first = triggerRegionScreenshot({ delayMs: 0 });
+    const second = triggerRegionScreenshot({ delayMs: 0 });
     expect(await second).toBe(false);
     expect(captureMock).toHaveBeenCalledTimes(1);
     expect(useChatStore.getState().screenshotCapturing).toBe(true);

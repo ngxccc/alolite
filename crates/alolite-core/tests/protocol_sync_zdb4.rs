@@ -136,6 +136,10 @@ fn parse_bin_net_tlv_and_hydrate_roundtrips_photo_sticker_and_quote() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Multi-stage ZDB4 SQLite archive crypto + ingest integration test"
+)]
 fn zdb4_sqlite_archive_ingest_resolves_dynamic_my_uid_and_group_member_senders() {
     let sync = SyncState::default();
     let pub_b64 = sync.generate_sync_public_key();

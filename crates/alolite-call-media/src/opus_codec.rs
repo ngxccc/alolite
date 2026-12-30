@@ -294,6 +294,19 @@ mod libopus {
 #[cfg(alolite_call_native)]
 pub use libopus::{LibOpusDecoder, LibOpusEncoder};
 
+/// Creates a native `LibOpusDecoder` when compiled with native call media support,
+/// falling back to [`NullOpusDecoder`] on unsupported builds.
+#[must_use]
+pub fn create_default_opus_decoder() -> Box<dyn OpusDecoderBackend> {
+    #[cfg(alolite_call_native)]
+    {
+        if let Ok(dec) = LibOpusDecoder::new() {
+            return Box::new(dec);
+        }
+    }
+    Box::new(NullOpusDecoder)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

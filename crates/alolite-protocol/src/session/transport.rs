@@ -257,6 +257,66 @@ impl Session {
         Ok(v)
     }
 
+    fn log_debug_request(&self, m: &Method, url: &str, body: Option<&str>) {
+        if !alolite_common::logger::log_enabled("http", alolite_common::logger::LogLevel::Debug) {
+            return;
+        }
+        alolite_common::logger::log_tag(
+            "http",
+            alolite_common::logger::LogLevel::Debug,
+            &format!("→ {} {}", m, self.logged_url(url)),
+        );
+        if let Some(b) = body {
+            alolite_common::logger::log_tag(
+                "http",
+                alolite_common::logger::LogLevel::Debug,
+                &format!("body: {}", truncate(b, 400)),
+            );
+        }
+        // Cookie *names* only: values are credentials and never belong in a log.
+        if let Ok(parsed) = reqwest::Url::parse(url) {
+            if let Some(header) = self.jar.cookies(&parsed) {
+                let names: Vec<&str> = header
+                    .to_str()
+                    .unwrap_or_default()
+                    .split(';')
+                    .filter_map(|pair| pair.split_once('=').map(|(name, _)| name.trim()))
+                    .collect();
+                alolite_common::logger::log_tag(
+                    "http",
+                    alolite_common::logger::LogLevel::Debug,
+                    &format!("cookies: {}", names.join(", ")),
+                );
+            }
+        }
+    }
+
+    fn build_http_request(
+        &self,
+        m: Method,
+        url: &str,
+        body: Option<&str>,
+    ) -> reqwest::RequestBuilder {
+        let mut rb = self.http.request(m, url);
+        if let Some(ref sek) = self.zpw_sek {
+            if !sek.is_empty() && crate::endpoints::is_zalo_cookie_host(url) {
+                // The cookie jar already carries `zpw_sek` (and every cookie the server set,
+                // e.g. `zpsid`); a hand-built `Cookie` header would replace that set and made
+                // the microservices answer `600 zpw_sek bị thiếu hoặc không đúng`.
+                rb = rb
+                    .header("zpw_sek", sek)
+                    .header("Origin", crate::endpoints::CHAT_ORIGIN)
+                    .header("Referer", crate::endpoints::CHAT_REFERER);
+            }
+        }
+        if let Some(b) = body {
+            rb = rb
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(b.to_string());
+        }
+        rb
+    }
+
     pub(crate) async fn send(&self, m: Method, url: &str, body: Option<String>) -> Result<Value> {
         let start = std::time::Instant::now();
         if self.privacy.is_url_blocked(url) {
@@ -277,54 +337,9 @@ impl Session {
                 "data": {}
             }));
         }
-        if alolite_common::logger::log_enabled("http", alolite_common::logger::LogLevel::Debug) {
-            alolite_common::logger::log_tag(
-                "http",
-                alolite_common::logger::LogLevel::Debug,
-                &format!("→ {} {}", m, self.logged_url(url)),
-            );
-            if let Some(b) = &body {
-                alolite_common::logger::log_tag(
-                    "http",
-                    alolite_common::logger::LogLevel::Debug,
-                    &format!("body: {}", truncate(b, 400)),
-                );
-            }
-            // Cookie *names* only: values are credentials and never belong in a log.
-            if let Ok(parsed) = reqwest::Url::parse(url) {
-                if let Some(header) = self.jar.cookies(&parsed) {
-                    let names: Vec<&str> = header
-                        .to_str()
-                        .unwrap_or_default()
-                        .split(';')
-                        .filter_map(|pair| pair.split_once('=').map(|(name, _)| name.trim()))
-                        .collect();
-                    alolite_common::logger::log_tag(
-                        "http",
-                        alolite_common::logger::LogLevel::Debug,
-                        &format!("cookies: {}", names.join(", ")),
-                    );
-                }
-            }
-        }
+        self.log_debug_request(&m, url, body.as_deref());
         let method = m.as_str().to_string();
-        let mut rb = self.http.request(m, url);
-        if let Some(ref sek) = self.zpw_sek {
-            if !sek.is_empty() && crate::endpoints::is_zalo_cookie_host(url) {
-                // The cookie jar already carries `zpw_sek` (and every cookie the server set,
-                // e.g. `zpsid`); a hand-built `Cookie` header would replace that set and made
-                // the microservices answer `600 zpw_sek bị thiếu hoặc không đúng`.
-                rb = rb
-                    .header("zpw_sek", sek)
-                    .header("Origin", crate::endpoints::CHAT_ORIGIN)
-                    .header("Referer", crate::endpoints::CHAT_REFERER);
-            }
-        }
-        if let Some(b) = &body {
-            rb = rb
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .body(b.clone());
-        }
+        let rb = self.build_http_request(m, url, body.as_deref());
         let resp_result = rb.send().await;
         let latency_ms = start.elapsed().as_millis();
 

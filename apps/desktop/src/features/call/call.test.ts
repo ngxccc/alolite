@@ -116,4 +116,40 @@ describe("call store and active call bar helpers", () => {
     expect(useCallStore.getState().isScreenSharing).toBe(false);
     expect(useCallStore.getState().hasLocalVideo).toBe(false);
   });
+
+  test("useCallStore tracks groupScreenShare single-sharer state and clears on reset", () => {
+    useCallStore.getState().resetCall();
+    useCallStore.getState().setGroupParticipants([
+      { id: "peer_a", name: "Alice" },
+      { id: "peer_b", name: "Bob" },
+    ]);
+
+    useCallStore.getState().applyGroupScreenShare({
+      group_id: "g-1",
+      call_id: 700,
+      active_sharer_id: "peer_a",
+      active_share_screen_id: "ss-1",
+      conflict_sharer_id: null,
+    });
+    expect(useCallStore.getState().groupScreenShare?.active_sharer_id).toBe("peer_a");
+    expect(useCallStore.getState().groupParticipants.map((p) => p.isSharingScreen)).toEqual([
+      true,
+      false,
+    ]);
+
+    // Conflict event preserves peer_a as active sharer.
+    useCallStore.getState().applyGroupScreenShare({
+      group_id: "g-1",
+      call_id: 700,
+      active_sharer_id: "peer_a",
+      active_share_screen_id: "ss-1",
+      conflict_sharer_id: "peer_b",
+    });
+    expect(useCallStore.getState().groupScreenShare?.conflict_sharer_id).toBe("peer_b");
+    expect(useCallStore.getState().groupParticipants[0]?.isSharingScreen).toBe(true);
+    expect(useCallStore.getState().groupParticipants[1]?.isSharingScreen).toBe(false);
+
+    useCallStore.getState().resetCall();
+    expect(useCallStore.getState().groupScreenShare).toBeNull();
+  });
 });
