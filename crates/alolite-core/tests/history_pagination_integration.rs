@@ -155,6 +155,10 @@ fn single_thread_hydration_reads_only_target_thread_page() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "End-to-end 100k-row SQLCipher pagination benchmark test"
+)]
 fn cursor_pagination_p95_under_10ms_on_100k_row_sqlcipher_pool_fixture() {
     let (dir, db_path) = temp_db_path("bench_100k");
     let pool = SqliteStorePool::new(&db_path, test_key_store());

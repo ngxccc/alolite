@@ -18,6 +18,9 @@ use alolite_protocol::call::signaling::{
 use alolite_protocol::call::{CallDirection, CallEndReason, CallSession, CallState};
 use alolite_protocol::session::Session;
 
+pub mod group_screen_share;
+pub mod group_session;
+pub mod group_sfu;
 mod media;
 mod signaling;
 #[cfg(test)]
@@ -82,6 +85,8 @@ pub(super) struct CallManagerState {
     pub(super) mic_test_handle: Option<MicTestHandle>,
     pub(super) audio_device_opened_count: usize,
     pub(super) ended_call_ids: std::collections::VecDeque<(u32, Instant)>,
+    pub(super) group_screen_share: group_screen_share::GroupScreenShareState,
+    pub(super) group_call: group_session::GroupCallRuntimeState,
 }
 
 impl CallManagerState {
@@ -505,5 +510,32 @@ impl CoreEngine {
             .find(|(id, _, _)| id == peer_id)
             .map(|(_, name, _)| name.clone());
         (found_name, explicit_avatar)
+    }
+
+    pub fn parse_group_call_ws_event(
+        &self,
+        value: &serde_json::Value,
+    ) -> Option<alolite_protocol::call::group::GroupCallEvent> {
+        alolite_protocol::call::group::GroupCallEvent::from_ws_value(value)
+    }
+
+    pub fn push_group_sfu_pcm_frame(
+        &self,
+        mixer: &mut alolite_call_media::audio_mixer::PeerAudioMixer,
+        ssrc: u32,
+        pcm: Vec<i16>,
+    ) {
+        group_sfu::push_sfu_pcm_frame(mixer, ssrc, pcm);
+    }
+
+    pub async fn run_group_sfu_recv_loop(
+        &self,
+        socket: tokio::net::UdpSocket,
+        sfu_addr: SocketAddr,
+        srtp: alolite_protocol::call::srtp::SrtpContext,
+        tx: tokio::sync::mpsc::Sender<(u32, Vec<u8>)>,
+        shutdown: tokio::sync::watch::Receiver<bool>,
+    ) -> std::io::Result<()> {
+        group_sfu::run_sfu_recv_loop(socket, sfu_addr, srtp, tx, shutdown).await
     }
 }

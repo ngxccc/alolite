@@ -1,4 +1,4 @@
-# Code comment taxonomy and standards
+# Code comment taxonomy
 
 ## Core philosophy
 
@@ -16,14 +16,14 @@
 
 `//!` module docs are optional and capped at 2 lines for architectural boundary notes only.
 
-## 2. Tier 1: invariants and minimal contracts
+## 2. Tier 1: minimal invariant contracts
 
 - `// SAFETY:` is mandatory above every `unsafe` block and must name the invariant that makes the block sound.
 - Use `///` only when a caller cannot infer a contract from the signature and types alone, such as `INV-N` invariants, counter-intuitive wire semantics like `isOnMic: 1` meaning muted, or panic conditions.
 - Keep any `///` block to 1 to 3 lines, with a hard cap of 6 lines. Do not add `# Arguments`, `# Returns`, `# Algorithm`, `# Wire Response Example`, or fenced code blocks in source comments. Wire schemas belong in `re-notes/specs/*.md`.
 - Private functions, structs, enums, and constants carry zero `///` doc comments. Use a 1-line `//` rationale only if an internal quirk is non-obvious.
 
-## 3. Tier 2: rationale and tracked debt
+## 3. Tier 2: tracked debt rationale
 
 Write concise English prose next to the decision:
 

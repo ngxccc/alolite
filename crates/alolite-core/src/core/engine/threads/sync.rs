@@ -66,96 +66,17 @@ impl CoreEngine {
         {
             return;
         }
-        let recovered_from_offline = match s.session_status().await {
-            SessionStatus::Valid => {
-                if !self.store.matches_account_epoch(&start_uin, start_epoch) {
-                    return;
-                }
-                let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
-                if self.poll_state.lock().await.last_action_id == "1" {
-                    if let Some(saved_ps) = self.store.load_poll_state_for(uin).await {
-                        if !self.store.matches_account_epoch(&start_uin, start_epoch) {
-                            return;
-                        }
-                        self.poll_state.lock().await.merge_monotonic(&saved_ps);
-                    }
-                }
-                self.set_session_verified(true);
-                let was_offline = self.is_offline.swap(false, Ordering::AcqRel);
-                if was_offline {
-                    self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
-                    let engine = Arc::clone(self);
-                    let sync_s = s.clone();
-                    let sync_uin = start_uin.clone();
-                    let mut account_rx = self.lifecycle.account_rx();
-                    self.lifecycle.spawn_account(async move {
-                        tokio::select! {
-                            _ = crate::core::engine::lifecycle::wait_cancelled(&mut account_rx) => {}
-                            _ = engine.sync_quick_messages_for_session(&sync_s, &sync_uin, start_epoch) => {}
-                        }
-                    });
-                }
-                was_offline
-            }
-            SessionStatus::Expired => {
-                self.is_offline.store(false, Ordering::Release);
-                let _ = self
-                    .handle_expired_session_for_epoch(
-                        &start_uin,
-                        start_epoch,
-                        "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
-                    )
-                    .await;
-                return;
-            }
-            SessionStatus::Unreachable => {
-                if self.store.matches_account_epoch(&start_uin, start_epoch) {
-                    alolite_common::logger::log_error(
-                        "core::refresh_threads",
-                        "không kết nối được máy chủ Zalo",
-                    );
-                    if !self.is_offline.swap(true, Ordering::AcqRel) {
-                        self.emit(CoreEvent::SessionUnreachable(
-                            "Đang ở chế độ ngoại tuyến — sẽ tự đồng bộ khi có mạng".into(),
-                        ));
-                    }
-                }
-                return;
-            }
+        let Some(recovered_from_offline) = self
+            .verify_session_for_refresh(&s, &start_uin, start_epoch)
+            .await
+        else {
+            return;
         };
-        if let Some((uid, name)) = s.sync_profile_me().await {
-            let synced_avatar = s
-                .login
-                .as_ref()
-                .map(|l| l.avatar.clone())
-                .filter(|a| !a.is_empty());
-            let mut u_ava = None;
-            let session_snap = {
-                let mut sl = self.lock_session();
-                if sl.zpw_sek != start_sek
-                    || !self.store.matches_account_epoch(&start_uin, start_epoch)
-                {
-                    return;
-                }
-                if uid == start_uin || start_uin.is_empty() {
-                    u_ava = apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
-                    Some(sl.clone())
-                } else {
-                    None
-                }
-            };
-            if let Some(snap) = session_snap {
-                let _ = self
-                    .persist_session_snapshot(snap, "save_to_file after profile sync", false)
-                    .await;
-                self.save_account_snapshot_async(uid.clone(), "threads")
-                    .await;
-                self.emit(CoreEvent::LoginSuccess {
-                    name,
-                    uin: uid,
-                    avatar: u_ava,
-                });
-            }
+        if !self
+            .sync_and_persist_profile(&mut s, &start_sek, &start_uin, start_epoch)
+            .await
+        {
+            return;
         }
 
         if !self.store.matches_account_epoch(&start_uin, start_epoch) {
@@ -234,6 +155,115 @@ impl CoreEngine {
             errors: outcome.errors,
             manual: manual || recovered_from_offline,
         });
+    }
+
+    async fn verify_session_for_refresh(
+        self: &Arc<Self>,
+        s: &Session,
+        start_uin: &str,
+        start_epoch: u64,
+    ) -> Option<bool> {
+        match s.session_status().await {
+            SessionStatus::Valid => {
+                if !self.store.matches_account_epoch(start_uin, start_epoch) {
+                    return None;
+                }
+                let uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or_default();
+                if self.poll_state.lock().await.last_action_id == "1" {
+                    if let Some(saved_ps) = self.store.load_poll_state_for(uin).await {
+                        if !self.store.matches_account_epoch(start_uin, start_epoch) {
+                            return None;
+                        }
+                        self.poll_state.lock().await.merge_monotonic(&saved_ps);
+                    }
+                }
+                self.set_session_verified(true);
+                let was_offline = self.is_offline.swap(false, Ordering::AcqRel);
+                if was_offline {
+                    self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
+                    let engine = Arc::clone(self);
+                    let sync_s = s.clone();
+                    let sync_uin = start_uin.to_string();
+                    let mut account_rx = self.lifecycle.account_rx();
+                    self.lifecycle.spawn_account(async move {
+                        tokio::select! {
+                            _ = crate::core::engine::lifecycle::wait_cancelled(&mut account_rx) => {}
+                            _ = engine.sync_quick_messages_for_session(&sync_s, &sync_uin, start_epoch) => {}
+                        }
+                    });
+                }
+                Some(was_offline)
+            }
+            SessionStatus::Expired => {
+                self.is_offline.store(false, Ordering::Release);
+                let _ = self
+                    .handle_expired_session_for_epoch(
+                        start_uin,
+                        start_epoch,
+                        "Phiên đăng nhập (zpw_sek) đã hết hạn trên máy chủ Zalo",
+                    )
+                    .await;
+                None
+            }
+            SessionStatus::Unreachable => {
+                if self.store.matches_account_epoch(start_uin, start_epoch) {
+                    alolite_common::logger::log_error(
+                        "core::refresh_threads",
+                        "không kết nối được máy chủ Zalo",
+                    );
+                    if !self.is_offline.swap(true, Ordering::AcqRel) {
+                        self.emit(CoreEvent::SessionUnreachable(
+                            "Đang ở chế độ ngoại tuyến — sẽ tự đồng bộ khi có mạng".into(),
+                        ));
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    async fn sync_and_persist_profile(
+        &self,
+        s: &mut Session,
+        start_sek: &Option<String>,
+        start_uin: &str,
+        start_epoch: u64,
+    ) -> bool {
+        let Some((uid, name)) = s.sync_profile_me().await else {
+            return true;
+        };
+        let synced_avatar = s
+            .login
+            .as_ref()
+            .map(|l| l.avatar.clone())
+            .filter(|a| !a.is_empty());
+        let mut u_ava = None;
+        let session_snap = {
+            let mut sl = self.lock_session();
+            if sl.zpw_sek != *start_sek || !self.store.matches_account_epoch(start_uin, start_epoch)
+            {
+                return false;
+            }
+            if uid == start_uin || start_uin.is_empty() {
+                u_ava = apply_synced_profile(&mut sl, &uid, &name, synced_avatar.as_deref());
+                Some(sl.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(snap) = session_snap {
+            let _ = self
+                .persist_session_snapshot(snap, "save_to_file after profile sync", false)
+                .await;
+            self.save_account_snapshot_async(uid.clone(), "threads")
+                .await;
+            self.emit(CoreEvent::LoginSuccess {
+                name,
+                uin: uid,
+                avatar: u_ava,
+            });
+        }
+        true
     }
 
     pub async fn poll_once(self: &Arc<Self>) {
@@ -470,19 +500,8 @@ impl CoreEngine {
 
         // Pure local cursor pagination: return older SQLite rows without network fetches or DB re-writes.
         if cursor.is_some() && !fetch_older_cloud {
-            let deleted_in_flight = self.store.deleted_aliases_since(start_delete_seq);
-            if deleted_in_flight.iter().any(|alias| alias == &t.id) {
+            if !self.strip_in_flight_deletes(start_delete_seq, &mut t) {
                 return;
-            }
-            let deleted_msgs_in_flight = self.store.deleted_messages_since(start_delete_seq);
-            if !deleted_msgs_in_flight.is_empty() {
-                for (alias, msg_id, ts) in &deleted_msgs_in_flight {
-                    if alias == &t.id {
-                        alolite_storage::thread_cache::strip_message_from_thread(
-                            &mut t, msg_id, *ts,
-                        );
-                    }
-                }
             }
             if !self.store.matches_account_epoch(uin, epoch) {
                 return;
@@ -499,68 +518,15 @@ impl CoreEngine {
             return;
         }
 
-        if !is_group && !is_send2me && (fetch_older_cloud || t.messages.is_empty()) {
-            let mut one_list = vec![t.clone()];
-            if let Ok(batch) = get_last_msgs(&s, std::slice::from_ref(&group_id)).await {
-                batch.merge_into(&mut one_list);
-            }
-            if let Ok(batch_all) = get_last_msgs(&s, &[]).await {
-                batch_all.merge_into(&mut one_list);
-            }
-            if let Some(updated) = one_list.into_iter().find(|x| x.id == group_id) {
-                for m in updated.messages {
-                    if !t.messages.iter().any(|existing| existing.id == m.id) {
-                        t.messages.push(m);
-                    }
-                }
-                if !updated.preview.is_empty() {
-                    t.preview = updated.preview;
-                }
-            }
-        }
-        if is_group || is_send2me {
-            if fetch_older_cloud || t.messages.is_empty() {
-                if let Ok(cm_page) = get_cloud_messages(&s, &group_id, "0", false, 50).await {
-                    cm_page.merge_into_thread(&mut t);
-                }
-            }
-            if fetch_older_cloud {
-                let mut cursor_id = t
-                    .messages
-                    .first()
-                    .map(|m| m.id.as_str())
-                    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-                    .unwrap_or_default()
-                    .to_string();
-                if !cursor_id.is_empty() && cursor_id != "0" {
-                    for page in 1..=5 {
-                        let prev_len = t.messages.len();
-                        let Ok(cm_old) =
-                            get_cloud_messages(&s, &group_id, &cursor_id, true, 50).await
-                        else {
-                            break;
-                        };
-                        cm_old.merge_into_thread(&mut t);
-                        let new_len = t.messages.len();
-                        self.emit(CoreEvent::StatusUpdate(format!(
-                            "⏳ Đang đồng bộ lịch sử cũ (trang {page}/5 — {new_len} tin nhắn)…"
-                        )));
-                        let next_cursor = cm_old.last_msg_id.or_else(|| {
-                            t.messages.first().map(|m| m.id.clone()).filter(|id| {
-                                !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
-                            })
-                        });
-                        let Some(nc) = next_cursor else {
-                            break;
-                        };
-                        if !cm_old.has_more || nc == cursor_id || new_len == prev_len {
-                            break;
-                        }
-                        cursor_id = nc;
-                    }
-                }
-            }
-        }
+        self.fetch_cloud_history_for_thread(
+            &s,
+            &group_id,
+            is_group,
+            is_send2me,
+            fetch_older_cloud,
+            &mut t,
+        )
+        .await;
         if is_group
             && !is_send2me
             && (is_generic_thread_name(&t.name)
@@ -575,38 +541,15 @@ impl CoreEngine {
                 return;
             }
         }
-        if !is_send2me {
-            match fetch_pinned_topics(&s, &group_id, is_group).await {
-                Ok(pinned) => {
-                    crate::core::engine::board::apply_pinned_messages_to_thread(&mut t, pinned);
-                }
-                Err(e) => {
-                    if is_group && e.to_string().contains("error_code=112") {
-                        if let Ok((_, rem_ids)) =
-                            fetch_group_profiles(&s, std::slice::from_ref(&group_id)).await
-                        {
-                            let clean_gid = alolite_protocol::wire::strip_group_prefix(&t.id);
-                            if rem_ids.contains(clean_gid) || rem_ids.contains(&t.id) {
-                                self.remove_dispersed_or_left_group(uin, epoch, &t.id).await;
-                                return;
-                            }
-                        }
-                    }
-                    alolite_common::logger::log_error("core::fetch_pinned_topics", &e.to_string());
-                }
-            }
-        }
-        let deleted_in_flight = self.store.deleted_aliases_since(start_delete_seq);
-        if deleted_in_flight.iter().any(|alias| alias == &t.id) {
+        if !is_send2me
+            && !self
+                .refresh_thread_pinned_topics(&s, uin, epoch, &group_id, is_group, &mut t)
+                .await
+        {
             return;
         }
-        let deleted_msgs_in_flight = self.store.deleted_messages_since(start_delete_seq);
-        if !deleted_msgs_in_flight.is_empty() {
-            for (alias, msg_id, ts) in &deleted_msgs_in_flight {
-                if alias == &t.id {
-                    alolite_storage::thread_cache::strip_message_from_thread(&mut t, msg_id, *ts);
-                }
-            }
+        if !self.strip_in_flight_deletes(start_delete_seq, &mut t) {
+            return;
         }
         let cnt = t.messages.len();
         if !self.store.matches_account_epoch(uin, epoch) {
@@ -639,6 +582,125 @@ impl CoreEngine {
                 )));
             }
         }
+    }
+
+    fn strip_in_flight_deletes(&self, start_delete_seq: u64, t: &mut Thread) -> bool {
+        let deleted_in_flight = self.store.deleted_aliases_since(start_delete_seq);
+        if deleted_in_flight.iter().any(|alias| alias == &t.id) {
+            return false;
+        }
+        let deleted_msgs_in_flight = self.store.deleted_messages_since(start_delete_seq);
+        for (alias, msg_id, ts) in &deleted_msgs_in_flight {
+            if alias == &t.id {
+                alolite_storage::thread_cache::strip_message_from_thread(t, msg_id, *ts);
+            }
+        }
+        true
+    }
+
+    async fn fetch_cloud_history_for_thread(
+        &self,
+        s: &Session,
+        group_id: &str,
+        is_group: bool,
+        is_send2me: bool,
+        fetch_older_cloud: bool,
+        t: &mut Thread,
+    ) {
+        if !is_group && !is_send2me && (fetch_older_cloud || t.messages.is_empty()) {
+            let mut one_list = vec![t.clone()];
+            if let Ok(batch) = get_last_msgs(s, &[group_id.to_string()]).await {
+                batch.merge_into(&mut one_list);
+            }
+            if let Ok(batch_all) = get_last_msgs(s, &[]).await {
+                batch_all.merge_into(&mut one_list);
+            }
+            if let Some(updated) = one_list.into_iter().find(|x| x.id == group_id) {
+                for m in updated.messages {
+                    if !t.messages.iter().any(|existing| existing.id == m.id) {
+                        t.messages.push(m);
+                    }
+                }
+                if !updated.preview.is_empty() {
+                    t.preview = updated.preview;
+                }
+            }
+        }
+        if !(is_group || is_send2me) {
+            return;
+        }
+        if fetch_older_cloud || t.messages.is_empty() {
+            if let Ok(cm_page) = get_cloud_messages(s, group_id, "0", false, 50).await {
+                cm_page.merge_into_thread(t);
+            }
+        }
+        if !fetch_older_cloud {
+            return;
+        }
+        let mut cursor_id = t
+            .messages
+            .first()
+            .map(|m| m.id.as_str())
+            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+            .unwrap_or_default()
+            .to_string();
+        if cursor_id.is_empty() || cursor_id == "0" {
+            return;
+        }
+        for page in 1..=5 {
+            let prev_len = t.messages.len();
+            let Ok(cm_old) = get_cloud_messages(s, group_id, &cursor_id, true, 50).await else {
+                break;
+            };
+            cm_old.merge_into_thread(t);
+            let new_len = t.messages.len();
+            self.emit(CoreEvent::StatusUpdate(format!(
+                "⏳ Đang đồng bộ lịch sử cũ (trang {page}/5 — {new_len} tin nhắn)…"
+            )));
+            let next_cursor = cm_old.last_msg_id.or_else(|| {
+                t.messages
+                    .first()
+                    .map(|m| m.id.clone())
+                    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+            });
+            let Some(nc) = next_cursor else {
+                break;
+            };
+            if !cm_old.has_more || nc == cursor_id || new_len == prev_len {
+                break;
+            }
+            cursor_id = nc;
+        }
+    }
+
+    async fn refresh_thread_pinned_topics(
+        &self,
+        s: &Session,
+        uin: &str,
+        epoch: u64,
+        group_id: &str,
+        is_group: bool,
+        t: &mut Thread,
+    ) -> bool {
+        match fetch_pinned_topics(s, group_id, is_group).await {
+            Ok(pinned) => {
+                crate::core::engine::board::apply_pinned_messages_to_thread(t, pinned);
+            }
+            Err(e) => {
+                if is_group && e.to_string().contains("error_code=112") {
+                    if let Ok((_, rem_ids)) = fetch_group_profiles(s, &[group_id.to_string()]).await
+                    {
+                        let clean_gid = alolite_protocol::wire::strip_group_prefix(&t.id);
+                        if rem_ids.contains(clean_gid) || rem_ids.contains(&t.id) {
+                            self.remove_dispersed_or_left_group(uin, epoch, &t.id).await;
+                            return false;
+                        }
+                    }
+                }
+                alolite_common::logger::log_error("core::fetch_pinned_topics", &e.to_string());
+            }
+        }
+        true
     }
 
     pub async fn sync_phone_messages(&self, mut threads: Vec<Thread>, send_phone_prompt: bool) {

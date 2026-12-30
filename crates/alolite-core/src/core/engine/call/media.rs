@@ -269,67 +269,69 @@ impl CallManager {
         let mgr = Arc::clone(self);
         let event_task = tokio::spawn(async move {
             while let Some(ev) = event_rx.recv().await {
-                match ev {
-                    MediaLoopEvent::RelaySelected {
-                        relay,
-                        public_p2p_addr,
-                    } => {
-                        let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
-                        g.selected_relay = Some(relay);
-                        g.public_p2p_addr = public_p2p_addr;
-                    }
-                    MediaLoopEvent::MediaReady { call_id } => {
-                        let effs = {
-                            let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
-                            g.session
-                                .apply(CallEvent::MediaReady { call_id })
-                                .unwrap_or_default()
-                        };
-                        if !effs.is_empty() {
-                            Box::pin(mgr.execute_call_effects(effs)).await;
-                        }
-                    }
-                    MediaLoopEvent::MediaWatchdogTimeout => {
-                        alolite_common::logger::call_debug(
-                            "[DEBUG-call] end_trigger=MediaWatchdogTimeout",
-                        );
-                        let effs = {
-                            let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
-                            g.session
-                                .apply(CallEvent::MediaWatchdogTimeout)
-                                .unwrap_or_default()
-                        };
-                        if !effs.is_empty() {
-                            let m = Arc::clone(&mgr);
-                            tokio::spawn(async move {
-                                Box::pin(m.execute_call_effects(effs)).await;
-                            });
-                        }
-                    }
-                    MediaLoopEvent::AudioDeviceOpened => {
-                        let mut g = mgr.state.lock().unwrap_or_else(|e| e.into_inner());
-                        g.audio_device_opened_count += 1;
-                    }
-                    MediaLoopEvent::AudioLevels {
-                        mic_level,
-                        speaker_level,
-                        mic_gain_pct,
-                        speaker_gain_pct,
-                    } => {
-                        mgr.sink.emit(CoreEvent::CallAudioLevels {
-                            mic_level,
-                            speaker_level,
-                            mic_gain_pct,
-                            speaker_gain_pct,
-                        });
-                    }
-                }
+                mgr.handle_media_loop_event(ev).await;
             }
         });
 
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         g.media_handle = Some(handle);
         g.media_event_task = Some(event_task);
+    }
+
+    async fn handle_media_loop_event(self: &Arc<Self>, ev: MediaLoopEvent) {
+        match ev {
+            MediaLoopEvent::RelaySelected {
+                relay,
+                public_p2p_addr,
+            } => {
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                g.selected_relay = Some(relay);
+                g.public_p2p_addr = public_p2p_addr;
+            }
+            MediaLoopEvent::MediaReady { call_id } => {
+                let effs = {
+                    let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    g.session
+                        .apply(CallEvent::MediaReady { call_id })
+                        .unwrap_or_default()
+                };
+                if !effs.is_empty() {
+                    Box::pin(self.execute_call_effects(effs)).await;
+                }
+            }
+            MediaLoopEvent::MediaWatchdogTimeout => {
+                alolite_common::logger::call_debug("[DEBUG-call] end_trigger=MediaWatchdogTimeout");
+                let effs = {
+                    let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    g.session
+                        .apply(CallEvent::MediaWatchdogTimeout)
+                        .unwrap_or_default()
+                };
+                if !effs.is_empty() {
+                    let m = Arc::clone(self);
+                    tokio::spawn(async move {
+                        Box::pin(m.execute_call_effects(effs)).await;
+                    });
+                }
+            }
+            MediaLoopEvent::AudioDeviceOpened => {
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                g.audio_device_opened_count += 1;
+            }
+            MediaLoopEvent::AudioLevels {
+                mic_level,
+                speaker_level,
+                mic_gain_pct,
+                speaker_gain_pct,
+            } => {
+                self.sink.emit(CoreEvent::CallAudioLevels {
+                    mic_level,
+                    speaker_level,
+                    mic_gain_pct,
+                    speaker_gain_pct,
+                });
+            }
+        }
     }
 
     pub(super) async fn stop_media_loop(&self, send_end_call_pkt: bool) {

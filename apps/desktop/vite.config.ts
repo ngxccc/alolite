@@ -63,6 +63,12 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/](zustand|immer|sonner|class-variance-authority|clsx|tailwind-merge|cn)[\\/]/,
             },
             {
+              name: "vendor-icons",
+              priority: 20,
+              minShareCount: 2,
+              test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+            },
+            {
               name: "vendor-base-ui",
               priority: 18,
               minShareCount: 2,

@@ -50,6 +50,7 @@ import {
   findLastOutgoingDeliveryKey,
 } from "./chat-area/chat-area-helpers";
 import { ChatTimelineRows } from "./chat-area/chat-timeline-rows";
+import { ChatWallpaperLayer } from "./chat-wallpaper-layer";
 
 const EMPTY_MENTION_NAMES: readonly string[] = [];
 const EMPTY_TYPING_ENTRIES: readonly TypingEntry[] = [];
@@ -341,148 +342,151 @@ export function ChatArea() {
   };
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-canvas">
-      <ChatHeader thread={thread} />
+    <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+      <ChatWallpaperLayer threadId={thread.id} peerAvatarUrl={thread.avatar} />
+      <div className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col">
+        <ChatHeader thread={thread} />
 
-      <PinnedBar
-        pinnedMessages={pinnedMessages}
-        onJumpToPinned={handleJumpToPinned}
-        onToggleInfoDrawer={toggleInfoDrawer}
-        canManagePins={canPinThreadMessages(thread, currentUserUin)}
-        onUnpin={(pm) => {
-          void unpinMessage(thread.id, thread.is_group, pm).catch(() => undefined);
-        }}
-      />
-
-      <ChatMessageList
-        ref={scrollRef}
-        contentRef={contentRef}
-        onScroll={handleChatScroll}
-        isAtBottom={isAtBottom}
-        newMessagesCount={newMessagesBelowCount}
-        onScrollToBottom={() => scrollToBottom(true)}
-        floatingActions={
-          showReactionJump && reactionJumpTarget ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              aria-label="Nhảy tới cảm xúc mới"
-              onClick={() => {
-                jumpToMessageById(reactionJumpTarget.msgId, reactionJumpTarget.clientMsgId);
-                dismissReactionJump(reactionJumpTarget.reactionId);
-              }}
-              className="h-8 gap-1.5 rounded-full border-border bg-popover/95 px-3 text-xs font-medium text-foreground shadow-md backdrop-blur-xs transition-colors duration-150 hover:bg-popover"
-            >
-              <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-              <ReactionBadge raw={reactionJumpTarget.reactIcon} />
-              <span>Cảm xúc mới</span>
-            </Button>
-          ) : null
-        }
-      >
-        <ChatHistoryBanners
-          thread={thread}
-          canShowMoreLocal={canShowMoreLocal}
-          localHistoryPage={localHistoryPage}
-          reachedStart={reachedStart}
+        <PinnedBar
+          pinnedMessages={pinnedMessages}
+          onJumpToPinned={handleJumpToPinned}
+          onToggleInfoDrawer={toggleInfoDrawer}
+          canManagePins={canPinThreadMessages(thread, currentUserUin)}
+          onUnpin={(pm) => {
+            void unpinMessage(thread.id, thread.is_group, pm).catch(() => undefined);
+          }}
         />
 
-        {visibleMessages.length === 0 ? (
-          <div className="my-auto flex flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
-            <span>
-              {filterStarredOnly || (inChatSearchOpen && inChatSearchQuery.trim())
-                ? "Không có tin nhắn nào khớp bộ lọc hiện tại"
-                : "Chưa có tin nhắn nào trong cuộc trò chuyện này"}
-            </span>
-            {filterStarredOnly || (inChatSearchOpen && inChatSearchQuery.trim()) ? (
+        <ChatMessageList
+          ref={scrollRef}
+          contentRef={contentRef}
+          onScroll={handleChatScroll}
+          isAtBottom={isAtBottom}
+          newMessagesCount={newMessagesBelowCount}
+          onScrollToBottom={() => scrollToBottom(true)}
+          floatingActions={
+            showReactionJump && reactionJumpTarget ? (
               <Button
                 type="button"
+                size="sm"
                 variant="outline"
-                size="xs"
+                aria-label="Nhảy tới cảm xúc mới"
                 onClick={() => {
-                  if (filterStarredOnly) toggleFilterStarredOnly();
-                  setInChatSearchQuery("");
-                  setInChatSearchOpen(false);
+                  jumpToMessageById(reactionJumpTarget.msgId, reactionJumpTarget.clientMsgId);
+                  dismissReactionJump(reactionJumpTarget.reactionId);
                 }}
+                className="h-8 gap-1.5 rounded-full border-border bg-popover/95 px-3 text-xs font-medium text-foreground shadow-md backdrop-blur-xs transition-colors duration-150 hover:bg-popover"
               >
-                Xóa bộ lọc
+                <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                <ReactionBadge raw={reactionJumpTarget.reactIcon} />
+                <span>Cảm xúc mới</span>
               </Button>
-            ) : null}
+            ) : null
+          }
+        >
+          <ChatHistoryBanners
+            thread={thread}
+            canShowMoreLocal={canShowMoreLocal}
+            localHistoryPage={localHistoryPage}
+            reachedStart={reachedStart}
+          />
+
+          {visibleMessages.length === 0 ? (
+            <div className="my-auto flex flex-col items-center justify-center gap-2 py-12 text-center text-sm text-muted-foreground">
+              <span>
+                {filterStarredOnly || (inChatSearchOpen && inChatSearchQuery.trim())
+                  ? "Không có tin nhắn nào khớp bộ lọc hiện tại"
+                  : "Chưa có tin nhắn nào trong cuộc trò chuyện này"}
+              </span>
+              {filterStarredOnly || (inChatSearchOpen && inChatSearchQuery.trim()) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    if (filterStarredOnly) toggleFilterStarredOnly();
+                    setInChatSearchQuery("");
+                    setInChatSearchOpen(false);
+                  }}
+                >
+                  Xóa bộ lọc
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <ChatTimelineRows
+            timelineEntries={timelineEntries}
+            rowVirtualizer={rowVirtualizer}
+            thread={thread}
+            quoteHighlightId={quoteHighlightId}
+            lastOutgoingDeliveryKey={lastOutgoingDeliveryKey}
+            seenUids={seenEntry?.uids}
+            mentionNames={mentionNames}
+            primaryPollKeys={primaryPollKeys}
+            pollActivitySummaryByKey={pollActivitySummaryByKey}
+            pollCountByPollId={pollCountByPollId}
+            resolveSender={resolveSender}
+            resolveReplySenderName={resolveReplySenderName}
+            jumpToQuoted={jumpToQuoted}
+            jumpToMessageKey={jumpToMessageKey}
+            onOpenSeenStatus={setSeenStatusMsg}
+            msgRefs={msgRefs}
+          />
+        </ChatMessageList>
+
+        {typingLabel ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 px-4 py-1 text-xs text-muted-foreground select-none"
+          >
+            <TypingDots />
+            <span className="truncate">{typingLabel}</span>
           </div>
         ) : null}
 
-        <ChatTimelineRows
-          timelineEntries={timelineEntries}
-          rowVirtualizer={rowVirtualizer}
-          thread={thread}
-          quoteHighlightId={quoteHighlightId}
-          lastOutgoingDeliveryKey={lastOutgoingDeliveryKey}
-          seenUids={seenEntry?.uids}
-          mentionNames={mentionNames}
-          primaryPollKeys={primaryPollKeys}
-          pollActivitySummaryByKey={pollActivitySummaryByKey}
-          pollCountByPollId={pollCountByPollId}
-          resolveSender={resolveSender}
-          resolveReplySenderName={resolveReplySenderName}
-          jumpToQuoted={jumpToQuoted}
-          jumpToMessageKey={jumpToMessageKey}
-          onOpenSeenStatus={setSeenStatusMsg}
-          msgRefs={msgRefs}
-        />
-      </ChatMessageList>
-
-      {typingLabel ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex items-center gap-2 px-4 py-1 text-xs text-muted-foreground select-none"
-        >
-          <TypingDots />
-          <span className="truncate">{typingLabel}</span>
-        </div>
-      ) : null}
-
-      {selectionMode && selectionSummary ? (
-        <MultiSelectBar
-          thread={thread}
-          selectableKeys={selectableKeys}
-          selectedSet={selectedSet}
-          selectionSummary={selectionSummary}
-        />
-      ) : (
-        <Suspense
-          fallback={
-            <div
-              className="h-22 shrink-0 border-t border-border/60 bg-background/80"
-              aria-hidden="true"
-            />
-          }
-        >
-          <Composer thread={thread} />
-        </Suspense>
-      )}
-      {seenStatusMsg
-        ? (() => {
-            const { seenUids, deliveredUids } = computeSeenAndDeliveredUids(
-              seenStatusMsg,
-              thread,
-              memberDeliveryMap,
-            );
-            return (
-              <SeenStatusDialog
-                open
-                onOpenChange={(open) => {
-                  if (!open) setSeenStatusMsg(null);
-                }}
-                msg={seenStatusMsg}
-                thread={thread}
-                seenUids={seenUids}
-                deliveredUids={deliveredUids}
+        {selectionMode && selectionSummary ? (
+          <MultiSelectBar
+            thread={thread}
+            selectableKeys={selectableKeys}
+            selectedSet={selectedSet}
+            selectionSummary={selectionSummary}
+          />
+        ) : (
+          <Suspense
+            fallback={
+              <div
+                className="h-22 shrink-0 border-t border-border/60 bg-background/80"
+                aria-hidden="true"
               />
-            );
-          })()
-        : null}
+            }
+          >
+            <Composer thread={thread} />
+          </Suspense>
+        )}
+        {seenStatusMsg
+          ? (() => {
+              const { seenUids, deliveredUids } = computeSeenAndDeliveredUids(
+                seenStatusMsg,
+                thread,
+                memberDeliveryMap,
+              );
+              return (
+                <SeenStatusDialog
+                  open
+                  onOpenChange={(open) => {
+                    if (!open) setSeenStatusMsg(null);
+                  }}
+                  msg={seenStatusMsg}
+                  thread={thread}
+                  seenUids={seenUids}
+                  deliveredUids={deliveredUids}
+                />
+              );
+            })()
+          : null}
+      </div>
     </main>
   );
 }

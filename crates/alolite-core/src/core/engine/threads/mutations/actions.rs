@@ -356,36 +356,19 @@ impl CoreEngine {
         });
 
         if !queued_offline {
-            if let Ok(snap) = transport.get_mute_snapshot(now).await {
-                if !self
-                    .store
-                    .matches_account_epoch(&expected_uin, expected_epoch)
-                {
-                    return Ok(());
-                }
-                let known = self.known_threads_snapshot();
-                let mut normalized = self.normalize_mute_map(snap.mutes);
-                for alias in &aliases {
-                    normalized.remove(alias);
-                }
-                if let Some(until) = settings_until {
-                    normalized.entry(canonical_id.clone()).or_insert(until);
-                }
-                updated = self.update_settings_with(|settings| {
-                    for alias in &aliases {
-                        settings.muted_threads.remove(alias);
-                    }
-                    for (k, &until) in &normalized {
-                        let grp = is_group_id(&known, k);
-                        for alias in thread_id_aliases(k, grp) {
-                            if alias != *k {
-                                settings.muted_threads.remove(&alias);
-                            }
-                        }
-                        settings.muted_threads.insert(k.clone(), until);
-                    }
-                });
-                self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+            if let Some(synced) = self
+                .reconcile_mute_snapshot(
+                    transport,
+                    &expected_uin,
+                    expected_epoch,
+                    now,
+                    &aliases,
+                    &canonical_id,
+                    settings_until,
+                )
+                .await
+            {
+                updated = synced;
             }
         }
 
@@ -396,6 +379,53 @@ impl CoreEngine {
             self.emit(CoreEvent::SettingsUpdated(updated));
         }
         Ok(())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "reconciles server mute snapshot against local aliases for an account epoch"
+    )]
+    async fn reconcile_mute_snapshot<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        expected_uin: &str,
+        expected_epoch: u64,
+        now: i64,
+        aliases: &[String],
+        canonical_id: &str,
+        settings_until: Option<i64>,
+    ) -> Option<crate::core::settings::AppSettings> {
+        let snap = transport.get_mute_snapshot(now).await.ok()?;
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return None;
+        }
+        let known = self.known_threads_snapshot();
+        let mut normalized = self.normalize_mute_map(snap.mutes);
+        for alias in aliases {
+            normalized.remove(alias);
+        }
+        if let Some(until) = settings_until {
+            normalized.entry(canonical_id.to_string()).or_insert(until);
+        }
+        let updated = self.update_settings_with(|settings| {
+            for alias in aliases {
+                settings.muted_threads.remove(alias);
+            }
+            for (k, &until) in &normalized {
+                let grp = is_group_id(&known, k);
+                for alias in thread_id_aliases(k, grp) {
+                    if alias != *k {
+                        settings.muted_threads.remove(&alias);
+                    }
+                }
+                settings.muted_threads.insert(k.clone(), until);
+            }
+        });
+        self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+        Some(updated)
     }
 
     pub async fn hide_thread(&self, thread_id: &str, is_group: bool, hide: bool) -> Result<()> {

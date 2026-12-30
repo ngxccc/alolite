@@ -57,6 +57,86 @@ pub struct TrayController {
     tray: TrayIcon<Wry>,
 }
 
+fn spawn_tray_state_sync_loop(
+    ctrl: &Arc<TrayController>,
+    initial_state: TrayDesiredState,
+    mut state_rx: watch::Receiver<TrayDesiredState>,
+) {
+    // Single serialized consumer coalesces badge/menu bursts, offloads blocking tray
+    // main-thread round-trips onto `spawn_blocking`, and wakes when a temporary mute expires.
+    let weak = Arc::downgrade(ctrl);
+    tauri::async_runtime::spawn(async move {
+        let mut applied = initial_state;
+        loop {
+            let next_expiry = weak.upgrade().and_then(|c| {
+                let guard = c
+                    .tracker
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.next_mute_expiry(clock::unix_now())
+            });
+
+            let changed = match next_expiry {
+                Some(until) => {
+                    let wait_secs = (until - clock::unix_now()).max(1) as u64;
+                    tokio::select! {
+                        res = state_rx.changed() => res.is_ok(),
+                        () = tokio::time::sleep(std::time::Duration::from_secs(wait_secs)) => {
+                            if let Some(c) = weak.upgrade() {
+                                let refreshed = {
+                                    let guard = c
+                                        .tracker
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    guard.total_unread()
+                                };
+                                c.publish_desired_state(Some(refreshed), None);
+                            }
+                            true
+                        }
+                    }
+                }
+                None => state_rx.changed().await.is_ok(),
+            };
+
+            if !changed {
+                break;
+            }
+            let Some(c) = weak.upgrade() else {
+                break;
+            };
+            let target = *state_rx.borrow_and_update();
+            if target == applied {
+                continue;
+            }
+            let count_changed = target.unread_count != applied.unread_count;
+            let notif_changed = target.notifications_enabled != applied.notifications_enabled;
+            applied = target;
+
+            let c_for_tray = Arc::clone(&c);
+            #[allow(
+                clippy::let_underscore_must_use,
+                reason = "best-effort tray icon and menu update task"
+            )]
+            let _ = tokio::task::spawn_blocking(move || {
+                if count_changed {
+                    c_for_tray.apply_tray_visuals(target.unread_count);
+                }
+                if notif_changed {
+                    sync_notifications_item(
+                        &c_for_tray.notifications_item,
+                        target.notifications_enabled,
+                    );
+                }
+            })
+            .await;
+            if count_changed {
+                launcher_badge::update_launcher_badge_async(&c.app, target.unread_count).await;
+            }
+        }
+    });
+}
+
 impl TrayController {
     pub fn new(
         app: &AppHandle,
@@ -128,7 +208,7 @@ impl TrayController {
             unread_count: 0,
             notifications_enabled: true,
         };
-        let (state_tx, mut state_rx) = watch::channel(initial_state);
+        let (state_tx, state_rx) = watch::channel(initial_state);
         let ctrl = Arc::new(Self {
             app: app.clone(),
             profile,
@@ -143,80 +223,7 @@ impl TrayController {
             tray,
         });
 
-        // Single serialized consumer coalesces badge/menu bursts, offloads blocking tray
-        // main-thread round-trips onto `spawn_blocking`, and wakes when a temporary mute expires.
-        let weak = Arc::downgrade(&ctrl);
-        tauri::async_runtime::spawn(async move {
-            let mut applied = initial_state;
-            loop {
-                let next_expiry = weak.upgrade().and_then(|c| {
-                    let guard = c
-                        .tracker
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.next_mute_expiry(clock::unix_now())
-                });
-
-                let changed = match next_expiry {
-                    Some(until) => {
-                        let wait_secs = (until - clock::unix_now()).max(1) as u64;
-                        tokio::select! {
-                            res = state_rx.changed() => res.is_ok(),
-                            () = tokio::time::sleep(std::time::Duration::from_secs(wait_secs)) => {
-                                if let Some(c) = weak.upgrade() {
-                                    let refreshed = {
-                                        let guard = c
-                                            .tracker
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                        guard.total_unread()
-                                    };
-                                    c.publish_desired_state(Some(refreshed), None);
-                                }
-                                true
-                            }
-                        }
-                    }
-                    None => state_rx.changed().await.is_ok(),
-                };
-
-                if !changed {
-                    break;
-                }
-                let Some(c) = weak.upgrade() else {
-                    break;
-                };
-                let target = *state_rx.borrow_and_update();
-                if target == applied {
-                    continue;
-                }
-                let count_changed = target.unread_count != applied.unread_count;
-                let notif_changed = target.notifications_enabled != applied.notifications_enabled;
-                applied = target;
-
-                let c_for_tray = Arc::clone(&c);
-                #[allow(
-                    clippy::let_underscore_must_use,
-                    reason = "best-effort tray icon and menu update task"
-                )]
-                let _ = tokio::task::spawn_blocking(move || {
-                    if count_changed {
-                        c_for_tray.apply_tray_visuals(target.unread_count);
-                    }
-                    if notif_changed {
-                        sync_notifications_item(
-                            &c_for_tray.notifications_item,
-                            target.notifications_enabled,
-                        );
-                    }
-                })
-                .await;
-                if count_changed {
-                    launcher_badge::update_launcher_badge_async(&c.app, target.unread_count).await;
-                }
-            }
-        });
-
+        spawn_tray_state_sync_loop(&ctrl, initial_state, state_rx);
         Ok(ctrl)
     }
 

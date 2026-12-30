@@ -12,7 +12,7 @@
           - "Cargo.toml"
           - "Cargo.lock"
 
-# Exclude Specta-generated IPC bindings and the desktop Cargo manifest so core-only
+# Exclude Specta-generated IPC bindings with the desktop Cargo manifest so core-only
 # IPC updates or workspace dependency bumps do not falsely trigger `area:ui`.
 "area:ui":
   - all:

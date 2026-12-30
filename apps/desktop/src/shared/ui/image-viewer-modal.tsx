@@ -1,11 +1,41 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { clampZoom } from "@/shared/lib/zoom";
 import { jxlToJpgUrl } from "@/shared/utils/text";
 import { cn } from "cn";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogTitle } from "./dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip";
 import { useMediaUrl, type ImageViewerState } from "@/stores";
+
+export interface ImagePan {
+  x: number;
+  y: number;
+}
+
+export function formatImageTransform(pan: ImagePan, zoom: number): string {
+  return `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`;
+}
+
+export function computeZoomedView(
+  currentPan: ImagePan,
+  nextZoom: number,
+): { zoom: number; pan: ImagePan } {
+  const clamped = clampZoom(nextZoom);
+  return {
+    zoom: clamped,
+    pan: clamped <= 1 ? { x: 0, y: 0 } : currentPan,
+  };
+}
+
+export function computeWheelZoom(currentZoom: number, deltaY: number): number {
+  const delta = deltaY < 0 ? 0.15 : -0.15;
+  return clampZoom(currentZoom * (1 + delta));
+}
+
+export function computeDoubleClickZoom(currentZoom: number): number {
+  return currentZoom !== 1 ? 1 : 2;
+}
 
 interface ImageViewerModalProps {
   viewer: ImageViewerState | null;
@@ -14,8 +44,6 @@ interface ImageViewerModalProps {
   onCopyImage?: (url: string) => Promise<void>;
   onClose: () => void;
 }
-
-import { clampZoom } from "@/shared/lib/zoom";
 
 export function ImageViewerModal({
   viewer,
@@ -61,21 +89,73 @@ function ImageViewerModalBody({
     null,
   );
   const didDragRef = useRef(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const panRef = useRef<ImagePan>({ x: 0, y: 0 });
+  const zoomRef = useRef(1);
+  const syncedZoomRef = useRef(1);
+  const rafRef = useRef<number | null>(null);
+
+  const applyDomTransform = useCallback(() => {
+    if (imgRef.current) {
+      imgRef.current.style.transform = formatImageTransform(panRef.current, zoomRef.current);
+    }
+  }, []);
+
+  const cancelPendingFrame = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const flushTransform = useCallback(() => {
+    rafRef.current = null;
+    applyDomTransform();
+    if (syncedZoomRef.current !== zoomRef.current) {
+      syncedZoomRef.current = zoomRef.current;
+      setZoom(zoomRef.current);
+      if (zoomRef.current <= 1) {
+        setPan({ x: 0, y: 0 });
+      }
+    }
+  }, [applyDomTransform]);
+
+  const scheduleTransform = useCallback(() => {
+    if (rafRef.current === null) {
+      rafRef.current = window.requestAnimationFrame(flushTransform);
+    }
+  }, [flushTransform]);
+
+  const resetView = useCallback(() => {
+    cancelPendingFrame();
+    zoomRef.current = 1;
+    syncedZoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    applyDomTransform();
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [applyDomTransform, cancelPendingFrame]);
 
   const hdSrc = useMediaUrl(`hd_${viewer.texKey}`);
   const thumbSrc = useMediaUrl(viewer.texKey);
   const src = hdSrc || thumbSrc || jxlToJpgUrl(viewer.fullUrl);
   const copySourceUrl = src || jxlToJpgUrl(viewer.fullUrl);
 
+  useLayoutEffect(() => {
+    applyDomTransform();
+  }, [src, applyDomTransform]);
+
   useEffect(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    resetView();
     setDragging(false);
     setCopied(false);
     setCopying(false);
     dragOriginRef.current = null;
     didDragRef.current = false;
-  }, [viewer.texKey, viewer.fullUrl]);
+    return () => {
+      cancelPendingFrame();
+    };
+  }, [viewer.texKey, viewer.fullUrl, resetView, cancelPendingFrame]);
 
   const handleCopy = async () => {
     if (!onCopyImage || !copySourceUrl || copying) return;
@@ -89,24 +169,27 @@ function ImageViewerModalBody({
     }
   };
 
-  const resetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  };
-
-  const applyZoom = (nextZoom: number) => {
-    const clamped = clampZoom(nextZoom);
-    setZoom(clamped);
-    if (clamped <= 1) {
-      setPan({ x: 0, y: 0 });
+  const applyZoom = (nextZoom: number, syncImmediately = true) => {
+    const next = computeZoomedView(panRef.current, nextZoom);
+    zoomRef.current = next.zoom;
+    panRef.current = next.pan;
+    if (syncImmediately) {
+      cancelPendingFrame();
+      applyDomTransform();
+      syncedZoomRef.current = next.zoom;
+      setZoom(next.zoom);
+      if (next.zoom <= 1) {
+        setPan({ x: 0, y: 0 });
+      }
+    } else {
+      scheduleTransform();
     }
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!src) return;
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.15 : -0.15;
-    applyZoom(zoom * (1 + delta));
+    applyZoom(computeWheelZoom(zoomRef.current, e.deltaY), false);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -117,8 +200,8 @@ function ImageViewerModalBody({
     dragOriginRef.current = {
       x: e.clientX,
       y: e.clientY,
-      startX: pan.x,
-      startY: pan.y,
+      startX: panRef.current.x,
+      startY: panRef.current.y,
     };
   };
 
@@ -129,10 +212,11 @@ function ImageViewerModalBody({
     if (Math.hypot(dx, dy) > 4) {
       didDragRef.current = true;
     }
-    setPan({
+    panRef.current = {
       x: dragOriginRef.current.startX + dx,
       y: dragOriginRef.current.startY + dy,
-    });
+    };
+    scheduleTransform();
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -140,16 +224,20 @@ function ImageViewerModalBody({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    cancelPendingFrame();
+    applyDomTransform();
     setDragging(false);
     dragOriginRef.current = null;
+    setPan({ ...panRef.current });
   };
 
   const handleDoubleClick = () => {
     if (!src) return;
-    if (zoom !== 1) {
+    const nextZoom = computeDoubleClickZoom(zoomRef.current);
+    if (nextZoom === 1) {
       resetView();
     } else {
-      setZoom(2);
+      applyZoom(nextZoom);
     }
   };
 
@@ -158,7 +246,7 @@ function ImageViewerModalBody({
       <DialogContent
         data-theme="dark"
         showCloseButton={false}
-        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-canvas/95 p-0 text-foreground ring-0 sm:max-w-screen"
+        className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-canvas p-0 text-foreground ring-0 sm:max-w-screen"
       >
         <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex h-14 items-center justify-between bg-linear-to-b from-canvas/80 to-transparent px-5">
           <div className="pointer-events-auto min-w-0">
@@ -179,7 +267,7 @@ function ImageViewerModalBody({
                     size="icon-sm"
                     aria-label="Thu nhỏ"
                     className="text-muted-foreground hover:bg-accent hover:text-foreground"
-                    onClick={() => applyZoom(zoom - 0.25)}
+                    onClick={() => applyZoom(zoomRef.current - 0.25)}
                   >
                     <ZoomOut className="h-4 w-4" aria-hidden="true" />
                   </Button>
@@ -200,7 +288,7 @@ function ImageViewerModalBody({
                     size="icon-sm"
                     aria-label="Phóng to"
                     className="text-muted-foreground hover:bg-accent hover:text-foreground"
-                    onClick={() => applyZoom(zoom + 0.25)}
+                    onClick={() => applyZoom(zoomRef.current + 0.25)}
                   >
                     <ZoomIn className="h-4 w-4" aria-hidden="true" />
                   </Button>
@@ -307,16 +395,15 @@ function ImageViewerModalBody({
         >
           {src ? (
             <img
+              ref={imgRef}
               src={src}
               alt={viewer.title || "Hình ảnh"}
               draggable={false}
+              decoding="async"
               style={{
-                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                backfaceVisibility: "hidden",
               }}
-              className={cn(
-                "max-h-full max-w-full origin-center object-contain shadow-2xl",
-                !dragging && "transition-transform duration-100",
-              )}
+              className="max-h-full max-w-full origin-center object-contain will-change-transform"
             />
           ) : (
             <span className="text-xs text-muted-foreground">Đang tải ảnh độ phân giải cao…</span>
