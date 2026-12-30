@@ -1,20 +1,15 @@
 import { useEffect, useState } from "react";
-import { ArrowUpDown, Pencil, Search, UserCheck, UserPlus, Users } from "lucide-react";
+import { UserCheck, UserPlus, Users } from "lucide-react";
 import { getIpcClient } from "@/shared/api/ipc";
 import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { Button } from "@/shared/ui/button";
-import { Card } from "@/shared/ui/card";
-import { Input } from "@/shared/ui/input";
 import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
 import { ScrollArea } from "@/shared/ui/scroll-area";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
-import { UserAvatar } from "@/shared/ui/user-avatar";
 import { cn } from "cn";
 import { foldVnSearch, matchesVnQuery } from "@/shared/utils/text";
 import { isCloudThread, isThreadHidden } from "@/shared/domain/threads";
-import type { IncomingFriendRequest, Thread } from "@/shared/types/ipc.generated";
 import {
   useChatStore,
   useContactsStore,
@@ -22,6 +17,8 @@ import {
   useUIStore,
   type ContactsSubTab,
 } from "@/stores";
+import { ContactListPanel } from "./contacts-view/contact-list-panel";
+import { FriendRequestsPanel } from "./contacts-view/friend-requests-panel";
 
 const CONTACT_TABS: {
   id: ContactsSubTab;
@@ -39,20 +36,7 @@ const TAB_HEADER: Record<ContactsSubTab, string> = {
   friend_requests: "Lời mời kết bạn",
 };
 
-const TAB_CAPTION: Record<ContactsSubTab, string> = {
-  friends: "Bạn bè",
-  groups: "Nhóm và cộng đồng",
-  friend_requests: "Yêu cầu nhận được",
-};
-
 type SortKey = "name_asc" | "name_desc" | "recent";
-
-function groupLetter(name: string): string {
-  const folded = foldVnSearch(name.trim());
-  const firstChar = folded.charAt(0).toUpperCase();
-  if (!firstChar) return "#";
-  return /[A-Z]/.test(firstChar) ? firstChar : "#";
-}
 
 export function ContactsView() {
   const sub = useContactsStore((s) => s.contactsSubTab);
@@ -78,6 +62,7 @@ export function ContactsView() {
 
   const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [aliasTargetId, setAliasTargetId] = useState<string | null>(null);
+  const [userSortKey, setUserSortKey] = useState<SortKey | null>(null);
 
   const openThread = (threadId: string) => {
     const matched = threads.find((t) => t.id === threadId);
@@ -92,8 +77,6 @@ export function ContactsView() {
     setInChatSearchOpen(false);
     selectThread(threadId);
   };
-
-  const [userSortKey, setUserSortKey] = useState<SortKey | null>(null);
 
   const sortKey: SortKey = userSortKey ?? (sub === "groups" ? "recent" : "name_asc");
 
@@ -252,402 +235,5 @@ export function ContactsView() {
         />
       )}
     </div>
-  );
-}
-
-interface ContactListPanelProps {
-  sub: ContactsSubTab;
-  items: Thread[];
-  searchQuery: string;
-  onSearchChange: (q: string) => void;
-  sortKey: SortKey;
-  onSort: (k: SortKey) => void;
-  friendStatusMap: Record<string, string | undefined>;
-  onSelectThread: (threadId: string) => void;
-  onEditAlias: (thread: Thread) => void;
-}
-
-function ContactListPanel({
-  sub,
-  items,
-  searchQuery,
-  onSearchChange,
-  sortKey,
-  onSort,
-  friendStatusMap,
-  onSelectThread,
-  onEditAlias,
-}: ContactListPanelProps) {
-  const isGroups = sub === "groups";
-  const captionLabel = TAB_CAPTION[sub];
-
-  const sections: { letter: string; rows: Thread[] }[] = [];
-  if (!isGroups) {
-    const map = new Map<string, Thread[]>();
-    for (const item of items) {
-      const letter = groupLetter(item.name);
-      let list = map.get(letter);
-      if (!list) {
-        list = [];
-        map.set(letter, list);
-      }
-      list.push(item);
-    }
-    for (const [letter, rows] of [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-      sections.push({ letter, rows });
-    }
-  }
-
-  return (
-    <>
-      <div className="mb-3 text-sm font-medium text-foreground">
-        {captionLabel} ({items.length})
-      </div>
-
-      <div className="rounded-lg bg-card">
-        <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-          <div className="relative flex max-w-xs flex-1 items-center">
-            <Search
-              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label={isGroups ? "Tìm kiếm nhóm và cộng đồng" : "Tìm kiếm bạn bè"}
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={isGroups ? "Tìm kiếm nhóm…" : "Tìm bạn…"}
-              className="h-8 rounded-[5px] bg-canvas pr-2.5 pl-8 text-sm"
-            />
-          </div>
-          <Select
-            value={sortKey}
-            items={
-              isGroups
-                ? [
-                    { value: "recent", label: "Cập nhật gần nhất" },
-                    { value: "name_asc", label: "Tên (A-Z)" },
-                    { value: "name_desc", label: "Tên (Z-A)" },
-                  ]
-                : [
-                    { value: "name_asc", label: "Tên (A-Z)" },
-                    { value: "name_desc", label: "Tên (Z-A)" },
-                  ]
-            }
-            onValueChange={(v) => v && onSort(v)}
-          >
-            <SelectTrigger className="h-8 w-auto min-w-35 gap-1.5 border-border bg-canvas px-2.5 text-sm">
-              <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {isGroups ? (
-                <>
-                  <SelectItem value="recent">Cập nhật gần nhất</SelectItem>
-                  <SelectItem value="name_asc">Tên (A-Z)</SelectItem>
-                  <SelectItem value="name_desc">Tên (Z-A)</SelectItem>
-                </>
-              ) : (
-                <>
-                  <SelectItem value="name_asc">Tên (A-Z)</SelectItem>
-                  <SelectItem value="name_desc">Tên (Z-A)</SelectItem>
-                </>
-              )}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {items.length === 0 ? (
-          <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-            Không có mục nào phù hợp
-          </div>
-        ) : isGroups ? (
-          items.map((t) => <GroupRow key={t.id} thread={t} onSelectThread={onSelectThread} />)
-        ) : (
-          sections.map(({ letter, rows }) => (
-            <div key={letter}>
-              <div className="px-4 pt-3 pb-1 text-base font-medium text-foreground">{letter}</div>
-              {rows.map((t) => (
-                <FriendRow
-                  key={t.id}
-                  thread={t}
-                  canEditAlias={friendStatusMap[t.id] !== "Stranger"}
-                  onSelectThread={onSelectThread}
-                  onEditAlias={onEditAlias}
-                />
-              ))}
-            </div>
-          ))
-        )}
-      </div>
-    </>
-  );
-}
-
-interface RowProps {
-  thread: Thread;
-  onSelectThread: (threadId: string) => void;
-}
-
-function FriendRow({
-  thread,
-  canEditAlias,
-  onSelectThread,
-  onEditAlias,
-}: RowProps & { canEditAlias: boolean; onEditAlias: (thread: Thread) => void }) {
-  return (
-    <div className="group flex h-14 w-full items-center gap-1 pr-2 hover:bg-foreground/5">
-      <Button
-        type="button"
-        variant="ghost"
-        onClick={() => onSelectThread(thread.id)}
-        className="flex h-14 min-w-0 flex-1 justify-start gap-3 rounded-none px-4 text-left font-normal hover:bg-transparent"
-      >
-        <UserAvatar
-          id={thread.id}
-          name={thread.name}
-          avatarUrl={thread.avatar}
-          isGroup={false}
-          size={40}
-        />
-        <span className="min-w-0 flex-1 truncate text-base font-medium text-foreground">
-          {thread.name}
-        </span>
-      </Button>
-      {canEditAlias && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`Đặt biệt danh cho ${thread.name || thread.id}`}
-          onClick={() => onEditAlias(thread)}
-          className="h-8 w-8 shrink-0 text-muted-foreground opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
-        >
-          <Pencil className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function GroupRow({ thread, onSelectThread }: RowProps) {
-  const memberCount = thread.presentation.member_count;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      onClick={() => onSelectThread(thread.id)}
-      className="group flex h-15 w-full justify-start gap-3 rounded-none px-4 text-left font-normal hover:bg-foreground/5"
-    >
-      <UserAvatar
-        id={thread.id}
-        name={thread.name}
-        avatarUrl={thread.avatar}
-        isGroup
-        memberCount={memberCount ?? undefined}
-        size={40}
-      />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-base font-medium text-foreground">{thread.name}</div>
-        {memberCount != null && (
-          <div className="text-xs text-muted-foreground">{memberCount} thành viên</div>
-        )}
-      </div>
-    </Button>
-  );
-}
-
-interface FriendRequestsPanelProps {
-  items: IncomingFriendRequest[];
-  searchQuery: string;
-  onSearchChange: (q: string) => void;
-  onOpenProfile: (req: IncomingFriendRequest) => void;
-}
-
-function FriendRequestsPanel({
-  items,
-  searchQuery,
-  onSearchChange,
-  onOpenProfile,
-}: FriendRequestsPanelProps) {
-  const incoming = items.filter((r) => r.recomm_type === 2);
-  const outgoing = items.filter((r) => r.recomm_type === 3);
-  const recommendations = items.filter((r) => r.recomm_type === 1);
-
-  return (
-    <>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm font-medium text-foreground">
-          Yêu cầu nhận được ({incoming.length})
-        </div>
-        <div className="relative flex w-64 max-w-full items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            aria-label="Tìm kiếm lời mời kết bạn"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Tìm theo tên…"
-            className="h-8 rounded-[5px] bg-card pr-2.5 pl-8 text-sm"
-          />
-        </div>
-      </div>
-      {incoming.length === 0 ? (
-        <div className="rounded-lg bg-card px-4 py-8 text-center text-sm text-muted-foreground">
-          Không có lời mời kết bạn nào
-        </div>
-      ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-          {incoming.map((r) => (
-            <FriendRequestCard
-              key={r.user_id}
-              request={r}
-              kind="incoming"
-              onOpenProfile={onOpenProfile}
-            />
-          ))}
-        </div>
-      )}
-
-      {outgoing.length > 0 && (
-        <>
-          <div className="mt-6 mb-3 text-sm font-medium text-foreground">
-            Lời mời đã gửi ({outgoing.length})
-          </div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-            {outgoing.map((r) => (
-              <FriendRequestCard
-                key={r.user_id}
-                request={r}
-                kind="outgoing"
-                onOpenProfile={onOpenProfile}
-              />
-            ))}
-          </div>
-        </>
-      )}
-
-      {recommendations.length > 0 && (
-        <>
-          <div className="mt-6 mb-3 text-sm font-medium text-foreground">
-            Gợi ý kết bạn ({recommendations.length})
-          </div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-            {recommendations.map((r) => (
-              <FriendRequestCard
-                key={r.user_id}
-                request={r}
-                kind="recommendation"
-                onOpenProfile={onOpenProfile}
-              />
-            ))}
-          </div>
-        </>
-      )}
-    </>
-  );
-}
-
-interface FriendRequestCardProps {
-  request: IncomingFriendRequest;
-  kind: "incoming" | "outgoing" | "recommendation";
-  onOpenProfile: (req: IncomingFriendRequest) => void;
-}
-
-function formatRequestTime(
-  createdAt: number,
-  kind: "incoming" | "outgoing" | "recommendation",
-): string {
-  if (!createdAt || createdAt <= 0) {
-    return kind === "outgoing" ? "Bạn đã gửi lời mời" : "Gần đây";
-  }
-  const ms = createdAt < 1_000_000_000_000 ? createdAt * 1000 : createdAt;
-  return new Date(ms).toLocaleDateString("vi-VN");
-}
-
-function FriendRequestCard({ request, kind, onOpenProfile }: FriendRequestCardProps) {
-  const displayName = request.display_name || request.zalo_name || request.user_id;
-  const timeLabel = formatRequestTime(request.created_at, kind);
-  const message =
-    request.message.trim() ||
-    (kind === "recommendation"
-      ? "Có thể bạn quen"
-      : kind === "outgoing"
-        ? "Đã gửi lời mời kết bạn"
-        : `Xin chào, mình là ${displayName}. Kết bạn với mình nhé!`);
-
-  return (
-    <Card className="w-full gap-0 p-3">
-      <Button
-        type="button"
-        variant="ghost"
-        aria-label={`Xem thông tin tài khoản ${displayName}`}
-        onClick={() => onOpenProfile(request)}
-        className="mb-2 flex h-auto w-full items-start justify-start gap-3 rounded-md p-1 text-left font-normal hover:bg-accent/60"
-      >
-        <UserAvatar
-          id={request.user_id}
-          name={displayName}
-          avatarUrl={request.avatar}
-          isGroup={false}
-          size={40}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-base font-medium text-foreground">{displayName}</div>
-          <div className="text-sm text-muted-foreground">{timeLabel}</div>
-        </div>
-      </Button>
-
-      <div className="mb-3 min-h-15 rounded-md border border-border bg-canvas px-3 py-2 text-sm text-muted-foreground">
-        {message}
-      </div>
-
-      <div className="flex gap-2">
-        {kind === "recommendation" ? (
-          <>
-            <Button
-              variant="secondary"
-              className="h-8 flex-1"
-              onClick={() => void getIpcClient().dismissRecommendation(request.user_id)}
-            >
-              Bỏ qua
-            </Button>
-            <Button
-              variant="default"
-              className="h-8 flex-1"
-              onClick={() => void getIpcClient().addFriend(request.user_id, displayName)}
-            >
-              Kết bạn
-            </Button>
-          </>
-        ) : kind === "outgoing" ? (
-          <Button
-            variant="secondary"
-            className="h-8 flex-1"
-            onClick={() => void getIpcClient().undoFriend(request.user_id, displayName)}
-          >
-            Thu hồi
-          </Button>
-        ) : (
-          <>
-            <Button
-              variant="secondary"
-              className="h-8 flex-1"
-              onClick={() => void getIpcClient().rejectFriend(request.user_id, displayName)}
-            >
-              Từ chối
-            </Button>
-            <Button
-              variant="default"
-              className="h-8 flex-1"
-              onClick={() => void getIpcClient().acceptFriend(request.user_id, displayName)}
-            >
-              Đồng ý
-            </Button>
-          </>
-        )}
-      </div>
-    </Card>
   );
 }

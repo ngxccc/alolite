@@ -9,7 +9,19 @@ import {
   isCloudThread,
   threadMemberCount,
 } from "@/shared/domain/threads";
-import { Check, PanelLeft, PanelRight, Phone, Star, Tag, Users, Video, X } from "lucide-react";
+import { useState } from "react";
+import {
+  Check,
+  History,
+  PanelLeft,
+  PanelRight,
+  Phone,
+  Star,
+  Tag,
+  Users,
+  Video,
+  X,
+} from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { getIpcClient } from "@/shared/api/ipc";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -32,12 +44,14 @@ import {
   useUIStore,
 } from "@/stores";
 import { InChatSearch } from "./in-chat-search";
+import { RecalledMessagesDrawer } from "./recalled-messages-drawer";
 
 interface ChatHeaderProps {
   thread: Thread;
 }
 
 export function ChatHeader({ thread }: ChatHeaderProps) {
+  const [recalledLogOpen, setRecalledLogOpen] = useState(false);
   const friendStatus = useContactsStore((s) => s.friendStatusByUid[thread.id]);
   const onlineInfo = useContactsStore((s) => s.userOnlineMap[thread.id]);
   const showOnlineStatus = useSettingsStore((s) => s.settings?.show_online_status ?? true);
@@ -342,6 +356,24 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
             render={
               <Button
                 type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Nhật ký tin nhắn đã thu hồi"
+                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                onClick={() => setRecalledLogOpen(true)}
+              >
+                <History className="h-4.5 w-4.5" aria-hidden="true" />
+              </Button>
+            }
+          />
+          <TooltipContent>Nhật ký tin nhắn đã thu hồi</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
                 variant={infoDrawerOpen ? "secondary" : "ghost"}
                 size="icon"
                 aria-label="Thông tin hội thoại"
@@ -361,6 +393,12 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
           <TooltipContent>Thông tin hội thoại</TooltipContent>
         </Tooltip>
       </div>
+
+      <RecalledMessagesDrawer
+        open={recalledLogOpen}
+        onOpenChange={setRecalledLogOpen}
+        threadId={thread.id}
+      />
     </header>
   );
 }

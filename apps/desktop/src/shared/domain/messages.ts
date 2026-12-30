@@ -9,7 +9,6 @@ export { parseCallCard } from "./messages/call-card";
 export {
   buildGoogleMapsUrl,
   classifyMessageBubble,
-  extractLegacyContactCard,
   extractThreadSharedMedia,
   isOaMessage,
   isSafeCardUrl,

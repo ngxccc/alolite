@@ -575,3 +575,75 @@ fn e2e_local_hardware_codec_nv12_720p_roundtrip() {
         );
     }
 }
+
+/// Tier 1 E2E regression test: verifies Linux VAAPI probe + encoder/decoder constructor
+/// fail-safe behavior and software fallback contract without requiring physical GPU hardware.
+#[test]
+fn e2e_linux_vaapi_probe_and_software_fallback() {
+    #[cfg(target_os = "linux")]
+    {
+        use alolite_call_media::video::vaapi_probe::{probe_linux_vaapi, VideoAccelBackend};
+        use alolite_call_media::video::{
+            is_vaapi_h264_available, VaapiH264Decoder, VaapiH264Encoder, VideoDecoderBackend,
+            VideoEncoderBackend,
+        };
+
+        let probe = probe_linux_vaapi();
+        if probe.backend == VideoAccelBackend::SoftwareFallback {
+            assert!(!is_vaapi_h264_available());
+            assert!(VaapiH264Encoder::new(640, 360, 800_000, 15).is_err());
+            assert!(VaapiH264Decoder::new().is_err());
+        } else if is_vaapi_h264_available() {
+            if let Ok(enc) = VaapiH264Encoder::new(640, 360, 800_000, 15) {
+                assert_eq!(enc.backend_name(), "vaapi-h264");
+            }
+            if let Ok(dec) = VaapiH264Decoder::new() {
+                assert_eq!(dec.backend_name(), "vaapi-h264");
+            }
+        }
+    }
+}
+
+/// Tier 1 E2E regression test: verifies adaptive software video preset transitions
+/// (`720p/24 -> 480p/15 -> 360p/15`), aspect-preserving I420 downscaling, and frame pacing.
+#[test]
+fn e2e_adaptive_software_video_preset_downscale_and_recovery() {
+    use alolite_call_media::video::{
+        downscale_i420, fit_within_tier_even, AdaptivePresetController, I420Frame,
+        DEFAULT_VIDEO_FPS, SOFTWARE_VIDEO_PRESETS,
+    };
+
+    let mut ctrl = AdaptivePresetController::new();
+    assert_eq!(ctrl.current_tier(), SOFTWARE_VIDEO_PRESETS[0]);
+    assert_eq!(ctrl.tier_index(), 0);
+
+    let src = I420Frame::black(1280, 800, 100);
+    for _ in 0..15 {
+        let _ = ctrl.observe_encode_duration_ms(40);
+    }
+    let tier_480 = ctrl.current_tier();
+    assert_eq!(tier_480, SOFTWARE_VIDEO_PRESETS[1]);
+    let (w480, h480) = fit_within_tier_even(src.width, src.height, tier_480.width, tier_480.height);
+    assert_eq!((w480, h480), (768, 480));
+    let frame_480 = downscale_i420(&src, w480, h480).expect("downscale 16:10 -> 480p");
+    assert_eq!((frame_480.width, frame_480.height), (768, 480));
+
+    let kept_of_24 = (0..u64::from(DEFAULT_VIDEO_FPS))
+        .filter(|&idx| !ctrl.should_skip_frame(idx, DEFAULT_VIDEO_FPS))
+        .count();
+    assert_eq!(kept_of_24, 15);
+
+    for _ in 0..15 {
+        let _ = ctrl.observe_encode_duration_ms(60);
+    }
+    let tier_360 = ctrl.current_tier();
+    assert_eq!(tier_360, SOFTWARE_VIDEO_PRESETS[2]);
+    let (w360, h360) = fit_within_tier_even(src.width, src.height, tier_360.width, tier_360.height);
+    let frame_360 = downscale_i420(&src, w360, h360).expect("downscale 16:10 -> 360p");
+    assert_eq!((frame_360.width, frame_360.height), (576, 360));
+
+    for _ in 0..90 {
+        let _ = ctrl.observe_encode_duration_ms(5);
+    }
+    assert_eq!(ctrl.current_tier(), SOFTWARE_VIDEO_PRESETS[1]);
+}

@@ -188,16 +188,15 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
         assert_eq!(stored_msgs[0].text, format!("hello from {uin}"));
         drop(engine);
 
-        assert!(paths.account_history_db(uin).exists());
+        assert!(paths.account_history_db(uin).unwrap().exists());
         switch_to_account(&paths, uin, uin).unwrap();
         assert!(paths.session_file().exists());
-        assert!(!paths.legacy_history_db().exists());
         assert!(!paths.threads_cache_file().exists());
-        assert!(paths.account_history_db(uin).exists());
+        assert!(paths.account_history_db(uin).unwrap().exists());
         assert!(paths.account_threads_cache_file(uin).exists());
         delete_saved_account(&paths, uin).unwrap();
         assert!(list_saved_accounts(&paths, uin).is_empty());
-        assert!(!paths.account_history_db(uin).exists());
+        assert!(!paths.account_history_db(uin).unwrap().exists());
         assert!(!paths.session_file().exists());
 
         let loaded_settings = AppSettings::load(paths.settings_file());
@@ -217,8 +216,6 @@ async fn concurrent_engines_isolate_sessions_settings_caches_and_stores_without_
     assert!(!paths_b.session_file().exists());
     assert!(paths_a.settings_file().exists());
     assert!(paths_b.settings_file().exists());
-    assert!(!paths_a.legacy_history_db().exists());
-    assert!(!paths_b.legacy_history_db().exists());
-    assert!(!paths_a.account_history_db("20002").exists());
-    assert!(!paths_b.account_history_db("10001").exists());
+    assert!(!paths_a.account_history_db("20002").unwrap().exists());
+    assert!(!paths_b.account_history_db("10001").unwrap().exists());
 }

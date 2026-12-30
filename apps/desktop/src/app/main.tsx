@@ -1,5 +1,10 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import {
+  applyChatTypographyCssVars,
+  loadChatTypographyPrefs,
+} from "@/shared/utils/chat-typography";
+import { loadExtensions, syncEnabledCssStyles } from "@/shared/utils/userscripts";
 import "./styles/inter-font.css";
 import { App } from "./app";
 import "./styles/globals.css";
@@ -11,6 +16,8 @@ const CallPipWindow = lazy(() =>
 );
 
 if (typeof document !== "undefined") {
+  syncEnabledCssStyles(loadExtensions());
+  applyChatTypographyCssVars(loadChatTypographyPrefs());
   const rootEl = document.documentElement;
   const setModality = (mode: "keyboard" | "pointer") => {
     rootEl.dataset.inputModality = mode;

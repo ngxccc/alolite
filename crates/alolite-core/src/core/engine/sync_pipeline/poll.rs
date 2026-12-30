@@ -120,26 +120,7 @@ impl MessageSyncPipeline {
         };
 
         match poll_err {
-            Some(e) => {
-                if SessionStatus::from_error(&e) == SessionStatus::Expired {
-                    poll_failures.store(0, Ordering::Relaxed);
-                    poll_paused_until.store(0, Ordering::Relaxed);
-                    PollTickOutcome::SessionExpired
-                } else {
-                    let failures = poll_failures.fetch_add(1, Ordering::Relaxed) + 1;
-                    let msg = e.to_string();
-                    alolite_common::logger::log_error("core::poll_messages", &msg);
-                    if failures >= 3 {
-                        let backoff_secs = 5u64 << (failures.saturating_sub(3)).min(1);
-                        let pause_until = now_secs + backoff_secs.min(10);
-                        poll_paused_until.store(pause_until, Ordering::Relaxed);
-                    }
-                    PollTickOutcome::TransientError {
-                        message: msg,
-                        first_failure: failures == 1,
-                    }
-                }
-            }
+            Some(e) => Self::handle_poll_error(e, poll_failures, poll_paused_until, now_secs),
             None => {
                 poll_failures.store(0, Ordering::Relaxed);
                 poll_paused_until.store(0, Ordering::Relaxed);
@@ -174,6 +155,31 @@ impl MessageSyncPipeline {
                     has_label_sync,
                 }
             }
+        }
+    }
+
+    fn handle_poll_error(
+        e: anyhow::Error,
+        poll_failures: &std::sync::atomic::AtomicU32,
+        poll_paused_until: &std::sync::atomic::AtomicU64,
+        now_secs: u64,
+    ) -> PollTickOutcome {
+        if SessionStatus::from_error(&e) == SessionStatus::Expired {
+            poll_failures.store(0, Ordering::Relaxed);
+            poll_paused_until.store(0, Ordering::Relaxed);
+            return PollTickOutcome::SessionExpired;
+        }
+        let failures = poll_failures.fetch_add(1, Ordering::Relaxed) + 1;
+        let msg = e.to_string();
+        alolite_common::logger::log_error("core::poll_messages", &msg);
+        if failures >= 3 {
+            let backoff_secs = 5u64 << (failures.saturating_sub(3)).min(1);
+            let pause_until = now_secs + backoff_secs.min(10);
+            poll_paused_until.store(pause_until, Ordering::Relaxed);
+        }
+        PollTickOutcome::TransientError {
+            message: msg,
+            first_failure: failures == 1,
         }
     }
 }

@@ -174,7 +174,7 @@ fn session_file_belongs_to_uin(session_path: &std::path::Path, uin: &str) -> boo
 
 pub fn delete_saved_account(paths: &AppPaths, uin: &str) -> Result<()> {
     let uin = validate_account_id(uin)?;
-    let db_path = paths.account_history_db(uin);
+    let db_path = paths.account_history_db(uin)?;
     let mut wal = db_path.as_os_str().to_os_string();
     wal.push("-wal");
     let mut shm = db_path.as_os_str().to_os_string();
@@ -236,9 +236,13 @@ mod tests {
             assert!(paths
                 .account_threads_cache_file(bad)
                 .starts_with(paths.accounts_dir()));
-            assert!(paths
-                .account_history_db(bad)
-                .starts_with(paths.accounts_dir()));
+            assert!(paths.account_history_db("").is_err());
+            if !bad.trim().is_empty() {
+                assert!(paths
+                    .account_history_db(bad)
+                    .unwrap()
+                    .starts_with(paths.accounts_dir()));
+            }
         }
 
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep-me");
@@ -256,19 +260,18 @@ mod tests {
         )
         .unwrap();
         std::fs::write(paths.threads_cache_file(), r#"[{"id":"t_a","name":"A"}]"#).unwrap();
-        std::fs::write(paths.legacy_history_db(), b"legacy-a-db").unwrap();
 
         // Mismatched UIN must not overwrite accounts/222.json with Acc A's session.json.
         save_current_account_snapshot(&paths, "222").unwrap();
         assert!(!paths.account_session_file("222").exists());
         assert!(!paths.account_threads_cache_file("222").exists());
-        assert!(!paths.account_history_db("222").exists());
+        assert!(!paths.account_history_db("222").unwrap().exists());
 
         // Matching UIN saves only the session snapshot and never copies legacy global files.
         save_current_account_snapshot(&paths, "111").unwrap();
         assert!(paths.account_session_file("111").exists());
         assert!(!paths.account_threads_cache_file("111").exists());
-        assert!(!paths.account_history_db("111").exists());
+        assert!(!paths.account_history_db("111").unwrap().exists());
     }
 
     #[test]
@@ -284,8 +287,8 @@ mod tests {
         std::fs::write(paths.account_session_file("222"), sess_b).unwrap();
         std::fs::write(paths.account_threads_cache_file("111"), b"threads-a").unwrap();
         std::fs::write(paths.account_threads_cache_file("222"), b"threads-b").unwrap();
-        std::fs::write(paths.account_history_db("111"), b"db-a").unwrap();
-        std::fs::write(paths.account_history_db("222"), b"db-b").unwrap();
+        std::fs::write(paths.account_history_db("111").unwrap(), b"db-a").unwrap();
+        std::fs::write(paths.account_history_db("222").unwrap(), b"db-b").unwrap();
         std::fs::write(paths.threads_cache_file(), b"stale-global-threads").unwrap();
 
         switch_to_account(&paths, "111", "222").unwrap();
@@ -295,7 +298,6 @@ mod tests {
             sess_b
         );
         assert!(!paths.threads_cache_file().exists());
-        assert!(!paths.legacy_history_db().exists());
         assert_eq!(
             std::fs::read(paths.account_threads_cache_file("111")).unwrap(),
             b"threads-a"
@@ -305,11 +307,11 @@ mod tests {
             b"threads-b"
         );
         assert_eq!(
-            std::fs::read(paths.account_history_db("111")).unwrap(),
+            std::fs::read(paths.account_history_db("111").unwrap()).unwrap(),
             b"db-a"
         );
         assert_eq!(
-            std::fs::read(paths.account_history_db("222")).unwrap(),
+            std::fs::read(paths.account_history_db("222").unwrap()).unwrap(),
             b"db-b"
         );
     }
@@ -328,7 +330,7 @@ mod tests {
         std::fs::write(paths.account_settings_file("111"), b"{}").unwrap();
         std::fs::write(paths.account_threads_cache_file("111"), b"threads-a").unwrap();
         std::fs::write(paths.account_hidden_pin_file("111"), b"pin-a").unwrap();
-        let db_a = paths.account_history_db("111");
+        let db_a = paths.account_history_db("111").unwrap();
         std::fs::write(&db_a, b"db-a").unwrap();
         let mut wal_a = db_a.as_os_str().to_os_string();
         wal_a.push("-wal");

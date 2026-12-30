@@ -693,7 +693,15 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	mic_id?: string | null,
 	auto_mic: boolean,
 	mic_pct: number,
-} } | { type: "StopCallMicTest" } | { type: "DeleteMessage"; payload: {
+} } | { type: "StopCallMicTest" } | { type: "StartGroupCall"; payload: {
+	group_id: string,
+	call_id: number,
+	member_ids: string[],
+	is_video: boolean,
+} } | { type: "LeaveGroupCall"; payload: {
+	group_id: string,
+	call_id: number,
+} } | { type: "DeleteMessage"; payload: {
 	to_id: string,
 	is_group: boolean,
 	msg: ChatMessage,
@@ -1029,6 +1037,18 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	speaker_level: number,
 	mic_gain_pct: number,
 	speaker_gain_pct: number,
+} } | { type: "GroupScreenShareChanged"; payload: {
+	group_id?: string | null,
+	call_id?: number | null,
+	active_sharer_id?: string | null,
+	active_share_screen_id?: string | null,
+	conflict_sharer_id?: string | null,
+} } | { type: "GroupCallStateChanged"; payload: {
+	phase: string,
+	group_id?: string | null,
+	call_id?: number | null,
+	is_video: boolean,
+	participants: GroupCallParticipantDto[],
 } } | { type: "PollCreated"; payload: {
 	poll: PollDetail,
 } } | { type: "PollDetailLoaded"; payload: {
@@ -1136,6 +1156,15 @@ export type GroupBoardPage = {
 	pinned_topics: PinnedTopicEntry[],
 	board_version: number,
 	total_count: number,
+};
+
+export type GroupCallParticipantDto = {
+	id: string,
+	name: string,
+	avatar_url?: string | null,
+	muted: boolean,
+	video_enabled: boolean,
+	is_sharing_screen: boolean,
 };
 
 export type GroupPinAction = { op: "pin"; topic_id: string; topic_type: number } | { op: "unpin"; topic_id: string; board_version: number } | { op: "multi_unpin"; topic_ids: string[]; board_version: number } | { op: "reorder"; topic_ids: string[]; board_version: number };
