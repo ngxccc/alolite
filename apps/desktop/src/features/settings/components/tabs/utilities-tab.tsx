@@ -10,6 +10,8 @@ import { AutoReplyFormView, AutoReplySection } from "./utilities/auto-reply-sect
 import { NewProfileFormView } from "./utilities/multi-profile-form";
 import { QuickMessageFormView, QuickMessagesSection } from "./utilities/quick-message-section";
 import { DiagnosticsSection, ScreenshotSection } from "./utilities/screenshot-and-diagnostics";
+import { StorageUsagePanel } from "./utilities/storage-usage-panel";
+import { UserscriptsManagerPanel } from "./utilities/userscripts-manager-panel";
 
 export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
   const loadAutoreplyRules = useSettingsStore((s) => s.loadAutoreplyRules);
@@ -135,6 +137,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
       ) : null}
 
       <ScreenshotSection />
+      <StorageUsagePanel />
+      <UserscriptsManagerPanel />
       <DiagnosticsSection />
     </>
   );

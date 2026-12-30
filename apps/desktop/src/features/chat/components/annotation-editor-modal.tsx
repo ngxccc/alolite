@@ -5,73 +5,17 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
+import { type OcrLineDto, type OcrProgressDto, getIpcClient } from "@/shared/api/ipc";
+import { Dialog, DialogContent } from "@/shared/ui/dialog";
 import {
-  Check,
-  Circle,
-  Copy,
-  CornerDownLeft,
-  Crop,
-  Download,
-  Grid2x2,
-  GripHorizontal,
-  Hash,
-  Highlighter,
-  Loader2,
-  MousePointer2,
-  MoveUpRight,
-  Pencil,
-  Redo2,
-  RotateCcw,
-  ScanText,
-  Square,
-  Trash2,
-  Type,
-  Undo2,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
-import {
-  formatIpcError,
-  type OcrLineDto,
-  type OcrProgressDto,
-  getIpcClient,
-} from "@/shared/api/ipc";
-import { Button } from "@/shared/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/shared/ui/dialog";
-import { Input } from "@/shared/ui/input";
-import { Separator } from "@/shared/ui/separator";
-import { Slider } from "@/shared/ui/slider";
-import { Textarea } from "@/shared/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
-import {
-  ANNOTATION_INK_SWATCHES,
-  CALLOUT_SIZE_PRESETS,
   DEFAULT_BLUR_BLOCK_SIZE,
   DEFAULT_CALLOUT_SIZE,
   DEFAULT_HIGHLIGHTER_WIDTH,
   DEFAULT_INK_COLOR,
-  FONT_SIZE_PRESETS,
-  HIGHLIGHTER_WIDTH_PRESETS,
-  MAX_BLUR_BLOCK_SIZE,
-  MAX_CALLOUT_SIZE,
-  MAX_FONT_SIZE,
-  MAX_HIGHLIGHTER_WIDTH,
-  MAX_STROKE_WIDTH,
-  MIN_BLUR_BLOCK_SIZE,
-  MIN_CALLOUT_SIZE,
-  MIN_FONT_SIZE,
-  MIN_HIGHLIGHTER_WIDTH,
-  MIN_STROKE_WIDTH,
-  STROKE_WIDTH_PRESETS,
-  ZOOM_STEP,
 } from "@/features/chat/constants/annotation-palette";
 import {
   appendPenPoint,
-  canRedo,
-  canUndo,
   clientToCanvasPoint,
   commitOp,
   createHistory,
@@ -84,10 +28,8 @@ import {
   removeOpAt,
   resetHistory,
   sanitizeFileName,
-  uint8ArrayToBase64,
   undoOp,
   updateOpAt,
-  zoomAtPoint,
   type AnnotationHistory,
   type AnnotationOp,
   type AnnotationTool,
@@ -95,13 +37,23 @@ import {
   type Point,
 } from "@/features/chat/utils/annotation-model";
 import {
-  exportAnnotatedPng,
-  exportAnnotatedPngBlob,
   renderAnnotatedCanvas,
   renderCompositeFrame,
 } from "@/features/chat/utils/annotation-renderer";
 import { cn } from "cn";
-import { useUIStore, type PendingAttachment } from "@/stores";
+import { type PendingAttachment } from "@/stores";
+import { AnnotationEditorDock } from "./annotation-editor-dock";
+import { useAnnotationActions } from "./use-annotation-actions";
+import { useAnnotationShortcuts } from "./use-annotation-shortcuts";
+import { useAnnotationViewport } from "./use-annotation-viewport";
+import {
+  AnnotationCropBar,
+  AnnotationInlineTextEditor,
+  computeInlineTextMetrics,
+  type ActiveTextDraft,
+} from "./annotation-editor-inline-text";
+import { AnnotationOcrCanvasLayer, AnnotationOcrPanels } from "./annotation-editor-ocr-overlays";
+import { AnnotationEditorTopbar } from "./annotation-editor-topbar";
 
 interface AnnotationEditorModalProps {
   open: boolean;
@@ -111,30 +63,6 @@ interface AnnotationEditorModalProps {
   onInsertOcrText?: (text: string) => void;
   onClose: () => void;
 }
-
-interface ActiveTextDraft {
-  position: Point;
-  value: string;
-  editingIndex: number | null;
-}
-
-const TOOL_ITEMS: readonly {
-  id: AnnotationTool;
-  label: string;
-  shortcut: string;
-  Icon: typeof Pencil;
-}[] = [
-  { id: "select", label: "Chọn / Di chuyển", shortcut: "V", Icon: MousePointer2 },
-  { id: "pen", label: "Vẽ tự do", shortcut: "P", Icon: Pencil },
-  { id: "highlighter", label: "Bút dạ quang", shortcut: "H", Icon: Highlighter },
-  { id: "rect", label: "Khung chữ nhật", shortcut: "R", Icon: Square },
-  { id: "ellipse", label: "Hình elip / tròn", shortcut: "O", Icon: Circle },
-  { id: "arrow", label: "Mũi tên", shortcut: "A", Icon: MoveUpRight },
-  { id: "blur", label: "Làm mờ vùng nhạy cảm", shortcut: "B", Icon: Grid2x2 },
-  { id: "text", label: "Chèn chữ", shortcut: "T", Icon: Type },
-  { id: "callout", label: "Đánh số thứ tự", shortcut: "N", Icon: Hash },
-  { id: "crop", label: "Cắt ảnh", shortcut: "C", Icon: Crop },
-];
 
 export function AnnotationEditorModal({
   open,
@@ -419,148 +347,30 @@ export function AnnotationEditorModal({
     }
   }, []);
 
-  // Global keyboard shortcuts inside modal
-  useEffect(() => {
-    if (!open) return;
+  const hasTextDraft = useCallback(() => textDraftRef.current !== null, []);
+  const clearTextDraft = useCallback(() => {
+    setTextDraft(null);
+    setHiddenOpIndex(null);
+  }, [setTextDraft]);
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
-
-      if (e.code === "Space" && !inInput) {
-        e.preventDefault();
-        setSpacePressed(true);
-        return;
-      }
-
-      if (e.key === "Escape") {
-        if (textDraftRef.current) {
-          e.preventDefault();
-          e.stopPropagation();
-          setTextDraft(null);
-          setHiddenOpIndex(null);
-          return;
-        }
-        if (cropDraft) {
-          e.preventDefault();
-          e.stopPropagation();
-          setCropDraft(null);
-          return;
-        }
-        if (selectedOpIndex !== null) {
-          e.preventDefault();
-          e.stopPropagation();
-          setSelectedOpIndex(null);
-          return;
-        }
-        return;
-      }
-
-      if (inInput) return;
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        setSelectedOpIndex(null);
-        if (e.shiftKey) {
-          setHistory((prev) => redoOp(prev));
-        } else {
-          setHistory((prev) => undoOp(prev));
-        }
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        setSelectedOpIndex(null);
-        setHistory((prev) => redoOp(prev));
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
-        e.preventDefault();
-        if (appliedCrop || cropDraft) {
-          setAppliedCrop(null);
-          setCropDraft(null);
-          useUIStore.getState().showToast("Đã khôi phục toàn bộ ảnh gốc.", "info");
-        }
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
-        e.preventDefault();
-        applyButtonZoom(zoom + ZOOM_STEP);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key === "-") {
-        e.preventDefault();
-        applyButtonZoom(zoom - ZOOM_STEP);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key === "0") {
-        e.preventDefault();
-        resetView();
-        return;
-      }
-
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedOpIndex !== null) {
-        e.preventDefault();
-        setHistory((prev) => removeOpAt(prev, selectedOpIndex));
-        setSelectedOpIndex(null);
-        return;
-      }
-
-      if (e.key === "Enter" && cropDraft && tool === "crop") {
-        e.preventDefault();
-        if (cropDraft.width >= 8 && cropDraft.height >= 8) {
-          setAppliedCrop(cropDraft);
-        }
-        setCropDraft(null);
-        setTool("select");
-        return;
-      }
-
-      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        const keyMap: Record<string, AnnotationTool> = {
-          v: "select",
-          p: "pen",
-          h: "highlighter",
-          r: "rect",
-          o: "ellipse",
-          a: "arrow",
-          b: "blur",
-          t: "text",
-          n: "callout",
-          c: "crop",
-        };
-        const matched = keyMap[e.key.toLowerCase()];
-        if (matched) {
-          e.preventDefault();
-          setTool(matched);
-        }
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space") {
-        setSpacePressed(false);
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-    };
-  }, [
+  useAnnotationShortcuts({
     open,
     appliedCrop,
     cropDraft,
     selectedOpIndex,
     tool,
     zoom,
+    hasTextDraft,
+    clearTextDraft,
+    setSpacePressed,
+    setCropDraft,
+    setAppliedCrop,
+    setSelectedOpIndex,
+    setHistory,
+    setTool,
     applyButtonZoom,
     resetView,
-    setTextDraft,
-  ]);
+  });
 
   const getPointFromPointer = (e: ReactPointerEvent<HTMLCanvasElement>): Point | null => {
     const canvas = canvasRef.current;
@@ -569,57 +379,22 @@ export function AnnotationEditorModal({
     return clientToCanvasPoint(e.clientX, e.clientY, rect, imageSize.width, imageSize.height);
   };
 
-  const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (!imageSize || !viewportRef.current) return;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const vpRect = viewportRef.current.getBoundingClientRect();
-      const factor = e.deltaY < 0 ? 1.15 : 0.87;
-      const next = zoomAtPoint({
-        zoom,
-        pan,
-        nextZoom: zoom * factor,
-        cursorX: e.clientX,
-        cursorY: e.clientY,
-        viewportCenterX: vpRect.left + vpRect.width / 2,
-        viewportCenterY: vpRect.top + vpRect.height / 2,
-      });
-      setZoom(next.zoom);
-      setPan(next.pan);
-    }
-  };
-
-  const handleViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button === 1 || (e.button === 0 && spacePressed)) {
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setIsPanning(true);
-      panDragRef.current = {
-        clientX: e.clientX,
-        clientY: e.clientY,
-        startPan: pan,
-      };
-    }
-  };
-
-  const handleViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!panDragRef.current) return;
-    const dx = e.clientX - panDragRef.current.clientX;
-    const dy = e.clientY - panDragRef.current.clientY;
-    setPan({
-      x: panDragRef.current.startPan.x + dx,
-      y: panDragRef.current.startPan.y + dy,
-    });
-  };
-
-  const handleViewportPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!panDragRef.current) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    panDragRef.current = null;
-    setIsPanning(false);
-  };
+  const {
+    handleWheel,
+    handleViewportPointerDown,
+    handleViewportPointerMove,
+    handleViewportPointerUp,
+  } = useAnnotationViewport({
+    imageSize,
+    viewportRef,
+    panDragRef,
+    zoom,
+    pan,
+    spacePressed,
+    setZoom,
+    setPan,
+    setIsPanning,
+  });
 
   const handleCanvasDoubleClick = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -856,230 +631,40 @@ export function AnnotationEditorModal({
 
   const resolvedFileName = sanitizeFileName(fileNameDraft, attachment.fileName || "screenshot.png");
 
-  const handleCancelOcr = () => {
-    if (!ocrLoading) return;
-    ocrRequestIdRef.current += 1;
-    setOcrLoading(false);
-    setOcrProgress(null);
-    void getIpcClient().cancelOcrExtraction();
-    useUIStore.getState().showToast("Đã hủy nhận diện văn bản.", "info");
-  };
+  const {
+    handleCancelOcr,
+    handleRunOcr,
+    handleCopyOcrText,
+    handleCopyPng,
+    handleDownloadPng,
+    handleConfirm,
+  } = useAnnotationActions({
+    attachment,
+    resolvedFileName,
+    appliedCrop,
+    imageRef,
+    ocrRequestIdRef,
+    ocrLoading,
+    ocrText,
+    resolveOpsWithActiveTextDraft,
+    setExporting,
+    setOcrLoading,
+    setOcrProgress,
+    setOcrText,
+    setOcrLines,
+    setOcrEngine,
+    onClose,
+    onConfirm,
+  });
 
-  const handleRunOcr = async () => {
-    const img = imageRef.current;
-    if (!img || ocrLoading) return;
-    const reqId = ocrRequestIdRef.current + 1;
-    ocrRequestIdRef.current = reqId;
-    setOcrLoading(true);
-    setOcrProgress(null);
-    try {
-      const opsToExport = resolveOpsWithActiveTextDraft();
-      const { bytes } = await exportAnnotatedPngBlob(img, opsToExport, appliedCrop);
-      const result = await getIpcClient().extractTextFromImage(uint8ArrayToBase64(bytes));
-      if (ocrRequestIdRef.current !== reqId) return;
-      const extracted = result.text.trim();
-      if (!extracted) {
-        setOcrText(null);
-        setOcrLines([]);
-        useUIStore.getState().showToast("Không tìm thấy văn bản trong ảnh.", "info");
-        return;
-      }
-      const offsetX = appliedCrop?.x ?? 0;
-      const offsetY = appliedCrop?.y ?? 0;
-      setOcrText(extracted);
-      setOcrLines(
-        result.lines.map((line) => ({
-          ...line,
-          x: line.x + offsetX,
-          y: line.y + offsetY,
-        })),
-      );
-      setOcrEngine(result.engine);
-    } catch (err) {
-      if (ocrRequestIdRef.current !== reqId) return;
-      useUIStore.getState().showToast(formatIpcError(err), "error");
-    } finally {
-      if (ocrRequestIdRef.current === reqId) {
-        setOcrLoading(false);
-        setOcrProgress(null);
-      }
-    }
-  };
-
-  const handleCopyOcrText = async () => {
-    if (!ocrText) return;
-    try {
-      await navigator.clipboard.writeText(ocrText);
-      useUIStore.getState().showToast("Đã sao chép văn bản.", "info");
-    } catch {
-      useUIStore.getState().showToast("Không thể sao chép văn bản vào bộ nhớ tạm.", "error");
-    }
-  };
-
-  const handleCopyPng = async () => {
-    const img = imageRef.current;
-    if (!img) return;
-    setExporting(true);
-    try {
-      const opsToExport = resolveOpsWithActiveTextDraft();
-      const { blob } = await exportAnnotatedPngBlob(img, opsToExport, appliedCrop);
-      if (typeof ClipboardItem !== "undefined") {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        useUIStore.getState().showToast("Đã sao chép ảnh vào bộ nhớ tạm.", "success");
-      } else {
-        useUIStore.getState().showToast("Trình duyệt không hỗ trợ sao chép ảnh trực tiếp.", "info");
-      }
-    } catch {
-      useUIStore.getState().showToast("Không thể sao chép ảnh vào bộ nhớ tạm.", "error");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleDownloadPng = async () => {
-    const img = imageRef.current;
-    if (!img) return;
-    setExporting(true);
-    try {
-      const opsToExport = resolveOpsWithActiveTextDraft();
-      const { previewUrl } = await exportAnnotatedPng(img, opsToExport, appliedCrop);
-      const link = document.createElement("a");
-      link.href = previewUrl;
-      link.download = resolvedFileName;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(previewUrl), 2000);
-      useUIStore.getState().showToast(`Đã tải xuống ${resolvedFileName}.`, "success");
-    } catch {
-      useUIStore.getState().showToast("Không thể xuất tệp ảnh PNG.", "error");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleConfirm = async () => {
-    const img = imageRef.current;
-    if (!img) {
-      onClose();
-      return;
-    }
-    const opsToExport = resolveOpsWithActiveTextDraft();
-    const fileNameChanged = resolvedFileName !== attachment.fileName;
-    if (opsToExport.length === 0 && !appliedCrop && !fileNameChanged) {
-      onClose();
-      return;
-    }
-    if (opsToExport.length === 0 && !appliedCrop && fileNameChanged) {
-      onConfirm({
-        ...attachment,
-        fileName: resolvedFileName,
-      });
-      return;
-    }
-    setExporting(true);
-    try {
-      const { bytes, previewUrl } = await exportAnnotatedPng(img, opsToExport, appliedCrop);
-      onConfirm({
-        fileName: resolvedFileName,
-        bytes,
-        previewUrl,
-      });
-    } catch {
-      useUIStore.getState().showToast("Không thể lưu ảnh đã chỉnh sửa.", "error");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  // Screen-space anchor and exact metrics for inline text editing directly on the canvas
-  const inlineTextMetrics = (() => {
-    if (!textDraft || !imageSize || !canvasRef.current || !viewportRef.current) {
-      return undefined;
-    }
-    const cRect = canvasRef.current.getBoundingClientRect();
-    const vRect = viewportRef.current.getBoundingClientRect();
-    if (cRect.width <= 0 || cRect.height <= 0) return undefined;
-    const scaleX = cRect.width / imageSize.width;
-    const scaleY = cRect.height / imageSize.height;
-    const scaledFontSize = Math.max(1, fontSize * scaleY);
-    const lineHeightPx = scaledFontSize * 1.25;
-    const displayText = textDraft.value.length > 0 ? textDraft.value : "Nhập chữ…";
-    const lines = displayText.split("\n");
-
-    let maxLineWidth = Math.max(72, scaledFontSize * 2.5);
-    const measureCtx = cacheCanvasRef.current?.getContext("2d");
-    if (measureCtx) {
-      measureCtx.save();
-      measureCtx.font = `600 ${fontSize}px Inter, system-ui, sans-serif`;
-      for (const line of lines) {
-        const w = measureCtx.measureText(line || " ").width * scaleX;
-        if (w + 18 > maxLineWidth) {
-          maxLineWidth = w + 18;
-        }
-      }
-      measureCtx.restore();
-    }
-
-    const screenX = cRect.left - vRect.left + textDraft.position.x * scaleX;
-    const screenY = cRect.top - vRect.top + textDraft.position.y * scaleY;
-    return {
-      left: `${Math.max(4, screenX)}px`,
-      top: `${Math.max(4, screenY)}px`,
-      fontSize: `${scaledFontSize}px`,
-      lineHeight: `${lineHeightPx}px`,
-      width: `${Math.ceil(maxLineWidth)}px`,
-      height: `${Math.ceil(Math.max(1, lines.length) * lineHeightPx + 4)}px`,
-    };
-  })();
-
-  const activeSizeControl = (() => {
-    switch (tool) {
-      case "text":
-        return {
-          label: "Cỡ chữ",
-          value: fontSize,
-          min: MIN_FONT_SIZE,
-          max: MAX_FONT_SIZE,
-          presets: FONT_SIZE_PRESETS as readonly number[],
-          onChange: setFontSize,
-        };
-      case "highlighter":
-        return {
-          label: "Độ rộng",
-          value: highlighterWidth,
-          min: MIN_HIGHLIGHTER_WIDTH,
-          max: MAX_HIGHLIGHTER_WIDTH,
-          presets: HIGHLIGHTER_WIDTH_PRESETS as readonly number[],
-          onChange: setHighlighterWidth,
-        };
-      case "callout":
-        return {
-          label: "Cỡ số",
-          value: calloutSize,
-          min: MIN_CALLOUT_SIZE,
-          max: MAX_CALLOUT_SIZE,
-          presets: CALLOUT_SIZE_PRESETS as readonly number[],
-          onChange: setCalloutSize,
-        };
-      case "blur":
-        return {
-          label: "Độ mờ",
-          value: blurBlockSize,
-          min: MIN_BLUR_BLOCK_SIZE,
-          max: MAX_BLUR_BLOCK_SIZE,
-          presets: [8, 12, 20] as readonly number[],
-          onChange: setBlurBlockSize,
-        };
-      default:
-        return {
-          label: "Độ dày",
-          value: strokeWidth,
-          min: MIN_STROKE_WIDTH,
-          max: MAX_STROKE_WIDTH,
-          presets: STROKE_WIDTH_PRESETS as readonly number[],
-          onChange: setStrokeWidth,
-        };
-    }
-  })();
+  const inlineTextMetrics = computeInlineTextMetrics(
+    textDraft,
+    imageSize,
+    canvasRef.current,
+    viewportRef.current,
+    cacheCanvasRef.current,
+    fontSize,
+  );
 
   return (
     <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
@@ -1088,208 +673,26 @@ export function AnnotationEditorModal({
         showCloseButton={false}
         className="inset-0 top-0 left-0 flex h-screen max-h-screen w-screen max-w-screen translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-canvas/95 p-0 text-foreground ring-0 sm:max-w-screen"
       >
-        {/* Top bar matching ImageViewerModal */}
-        <div className="fixed inset-x-0 top-0 z-20 flex h-14 items-center justify-between gap-3 bg-linear-to-b from-canvas/90 via-canvas/70 to-transparent px-4">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <DialogTitle className="sr-only">Chỉnh sửa ảnh chụp màn hình</DialogTitle>
-            <Input
-              value={fileNameDraft}
-              onChange={(e) => setFileNameDraft(e.target.value)}
-              onBlur={() => setFileNameDraft(resolvedFileName)}
-              aria-label="Đổi tên tệp ảnh"
-              className="h-8 w-52 border-border/60 bg-background/50 px-2.5 text-xs font-medium text-foreground backdrop-blur-sm focus-visible:ring-1"
-            />
-            {imageSize ? (
-              <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
-                {imageSize.width} × {imageSize.height}
-              </span>
-            ) : null}
-            {appliedCrop ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                title="Khôi phục ảnh gốc (Ctrl+A)"
-                onClick={() => setAppliedCrop(null)}
-              >
-                Bỏ cắt ({Math.round(appliedCrop.width)}×{Math.round(appliedCrop.height)})
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="flex items-center gap-1">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Thu nhỏ (Ctrl+-)"
-                    className="text-muted-foreground hover:bg-accent hover:text-foreground"
-                    onClick={() => applyButtonZoom(zoom - ZOOM_STEP)}
-                  >
-                    <ZoomOut className="size-4" aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Thu nhỏ (Ctrl + -)</TooltipContent>
-            </Tooltip>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={resetView}
-              title="Đặt lại 100% (Ctrl+0)"
-              className="min-w-12 px-1.5 text-xs text-muted-foreground tabular-nums"
-            >
-              {Math.round(zoom * 100)}%
-            </Button>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Phóng to (Ctrl++)"
-                    className="text-muted-foreground hover:bg-accent hover:text-foreground"
-                    onClick={() => applyButtonZoom(zoom + ZOOM_STEP)}
-                  >
-                    <ZoomIn className="size-4" aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Phóng to (Ctrl + + / Ctrl + Cuộn)</TooltipContent>
-            </Tooltip>
-
-            {zoom !== 1 || pan.x !== 0 || pan.y !== 0 ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Đặt lại góc nhìn"
-                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
-                      onClick={resetView}
-                    >
-                      <RotateCcw className="size-4" aria-hidden="true" />
-                    </Button>
-                  }
-                />
-                <TooltipContent>Đặt lại góc nhìn (Ctrl + 0)</TooltipContent>
-              </Tooltip>
-            ) : null}
-
-            <Separator orientation="vertical" className="mx-1 h-5" />
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    aria-label="Quét chữ (OCR)"
-                    disabled={ocrLoading || exporting}
-                    onClick={() => void handleRunOcr()}
-                  >
-                    {ocrLoading ? (
-                      <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <ScanText className="mr-1.5 size-3.5" aria-hidden="true" />
-                    )}
-                    OCR
-                  </Button>
-                }
-              />
-              <TooltipContent>Trích xuất văn bản từ ảnh</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Sao chép ảnh"
-                    disabled={exporting}
-                    className="text-muted-foreground hover:bg-accent hover:text-foreground"
-                    onClick={() => void handleCopyPng()}
-                  >
-                    <Copy className="size-4" aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Sao chép ảnh</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant={canAttachToChat ? "ghost" : "default"}
-                    size={canAttachToChat ? "icon-sm" : "sm"}
-                    aria-label="Lưu ảnh PNG"
-                    disabled={exporting}
-                    className={
-                      canAttachToChat
-                        ? "text-muted-foreground hover:bg-accent hover:text-foreground"
-                        : undefined
-                    }
-                    onClick={() => void handleDownloadPng()}
-                  >
-                    <Download className="size-4" aria-hidden="true" />
-                    {!canAttachToChat ? <span className="ml-1.5">Lưu ảnh</span> : null}
-                  </Button>
-                }
-              />
-              <TooltipContent>Lưu ảnh PNG</TooltipContent>
-            </Tooltip>
-
-            {canAttachToChat ? (
-              <>
-                <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-                  Hủy
-                </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  size="sm"
-                  disabled={exporting}
-                  onClick={() => void handleConfirm()}
-                >
-                  <Check className="mr-1 size-4" aria-hidden="true" />
-                  Xong
-                </Button>
-              </>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Đóng"
-                      className="text-muted-foreground hover:bg-accent hover:text-foreground"
-                      onClick={onClose}
-                    >
-                      <X className="size-4" aria-hidden="true" />
-                    </Button>
-                  }
-                />
-                <TooltipContent>Đóng (Esc)</TooltipContent>
-              </Tooltip>
-            )}
-          </div>
-        </div>
+        <AnnotationEditorTopbar
+          fileNameDraft={fileNameDraft}
+          resolvedFileName={resolvedFileName}
+          onFileNameDraftChange={setFileNameDraft}
+          imageSize={imageSize}
+          appliedCrop={appliedCrop}
+          onClearCrop={() => setAppliedCrop(null)}
+          zoom={zoom}
+          pan={pan}
+          onZoomChange={applyButtonZoom}
+          onResetView={resetView}
+          ocrLoading={ocrLoading}
+          exporting={exporting}
+          canAttachToChat={canAttachToChat}
+          onRunOcr={() => void handleRunOcr()}
+          onCopyPng={() => void handleCopyPng()}
+          onDownloadPng={() => void handleDownloadPng()}
+          onConfirm={() => void handleConfirm()}
+          onClose={onClose}
+        />
 
         {/* Full-screen zoomable & pannable canvas viewport */}
         <div
@@ -1333,515 +736,96 @@ export function AnnotationEditorModal({
                     : "cursor-crosshair",
               )}
             />
-            {ocrLines.length > 0 && imageSize ? (
-              <div
-                aria-label="Lớp văn bản OCR trên ảnh"
-                onPointerDown={(e) => {
-                  if (!spacePressed) {
-                    e.stopPropagation();
-                  }
-                }}
-                className={cn(
-                  "absolute inset-0 z-10",
-                  spacePressed ? "pointer-events-none" : "pointer-events-auto",
-                )}
-              >
-                {ocrLines.map((line, index) => {
-                  const rawCanvasWidth = canvasRef.current?.clientWidth ?? 0;
-                  const rawCanvasHeight = canvasRef.current?.clientHeight ?? 0;
-                  const canvasWidth = rawCanvasWidth > 0 ? rawCanvasWidth : imageSize.width;
-                  const canvasHeight = rawCanvasHeight > 0 ? rawCanvasHeight : imageSize.height;
-                  const scaledFontSize = Math.max(
-                    8,
-                    Math.round(line.height * 0.55 * (canvasHeight / imageSize.height)),
-                  );
-                  const boxCssWidth = line.width * (canvasWidth / imageSize.width);
-                  const ctx = canvasRef.current?.getContext("2d");
-                  let scaleX = 1;
-                  if (ctx && boxCssWidth > 0) {
-                    ctx.font = `${scaledFontSize}px sans-serif`;
-                    const measured = ctx.measureText(line.text).width;
-                    if (measured > 0) {
-                      scaleX = boxCssWidth / measured;
-                    }
-                  }
-                  return (
-                    <div
-                      key={`${index}-${Math.round(line.x)}-${Math.round(line.y)}`}
-                      title={line.text}
-                      style={{
-                        left: `${(line.x / imageSize.width) * 100}%`,
-                        top: `${(line.y / imageSize.height) * 100}%`,
-                        width: `${(line.width / imageSize.width) * 100}%`,
-                        height: `${(line.height / imageSize.height) * 100}%`,
-                      }}
-                      className="absolute flex cursor-text items-center overflow-hidden rounded-[3px] border border-primary/40 bg-primary/5 transition-colors hover:border-primary hover:bg-primary/15"
-                    >
-                      <span
-                        style={{
-                          fontSize: `${scaledFontSize}px`,
-                          fontFamily: "sans-serif",
-                          transform: `scaleX(${scaleX})`,
-                        }}
-                        className="inline-block origin-left leading-none whitespace-pre text-transparent select-text selection:bg-primary/35 selection:text-transparent"
-                      >
-                        {line.text}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
+            <AnnotationOcrCanvasLayer
+              ocrLines={ocrLines}
+              imageSize={imageSize}
+              canvasRef={canvasRef}
+              spacePressed={spacePressed}
+            />
           </div>
 
-          {/* Crop action bar */}
-          {tool === "crop" && cropDraft && cropDraft.width >= 8 && cropDraft.height >= 8 ? (
-            <div className="fixed top-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover/95 px-3 py-1.5 shadow-xl backdrop-blur-md">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {Math.round(cropDraft.width)} × {Math.round(cropDraft.height)} px
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant="default"
-                onClick={() => {
-                  setAppliedCrop(cropDraft);
-                  setCropDraft(null);
-                  setTool("select");
-                }}
-              >
-                Áp dụng cắt (Enter)
-              </Button>
-              <Button type="button" size="xs" variant="ghost" onClick={() => setCropDraft(null)}>
-                Hủy
-              </Button>
-            </div>
-          ) : tool === "crop" && appliedCrop ? (
-            <div className="fixed top-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover/95 px-3 py-1.5 shadow-xl backdrop-blur-md">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                Đang cắt: {Math.round(appliedCrop.width)} × {Math.round(appliedCrop.height)} px
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                onClick={() => setAppliedCrop(null)}
-              >
-                Bỏ cắt (Ctrl+A)
-              </Button>
-            </div>
-          ) : null}
+          <AnnotationCropBar
+            visible={tool === "crop"}
+            cropDraft={cropDraft}
+            appliedCrop={appliedCrop}
+            onApplyCrop={(crop) => {
+              setAppliedCrop(crop);
+              setCropDraft(null);
+              setTool("select");
+            }}
+            onCancelDraft={() => setCropDraft(null)}
+            onClearAppliedCrop={() => setAppliedCrop(null)}
+          />
 
-          {/* Inline on-canvas text editor */}
           {textDraft && inlineTextMetrics ? (
-            <div
-              className="absolute z-30"
-              style={{ left: inlineTextMetrics.left, top: inlineTextMetrics.top }}
-            >
-              <div
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  textDragRef.current = {
-                    clientX: e.clientX,
-                    clientY: e.clientY,
-                    startPos: textDraft.position,
-                  };
-                }}
-                onPointerMove={(e) => {
-                  if (!textDragRef.current || !canvasRef.current || !imageSize) return;
-                  const cRect = canvasRef.current.getBoundingClientRect();
-                  if (cRect.width <= 0 || cRect.height <= 0) return;
-                  const scaleX = imageSize.width / cRect.width;
-                  const scaleY = imageSize.height / cRect.height;
-                  const dx = (e.clientX - textDragRef.current.clientX) * scaleX;
-                  const dy = (e.clientY - textDragRef.current.clientY) * scaleY;
-                  const nextPos = {
-                    x: Math.min(
-                      Math.max(textDragRef.current.startPos.x + dx, 0),
-                      imageSize.width - 10,
-                    ),
-                    y: Math.min(
-                      Math.max(textDragRef.current.startPos.y + dy, 0),
-                      imageSize.height - 10,
-                    ),
-                  };
-                  setTextDraft((prev) => (prev ? { ...prev, position: nextPos } : null));
-                }}
-                onPointerUp={(e) => {
-                  if (!textDragRef.current) return;
-                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                  textDragRef.current = null;
-                  window.requestAnimationFrame(() => textInputRef.current?.focus());
-                }}
-                title="Kéo để di chuyển chữ (Enter: xong, Esc: hủy)"
-                className="absolute -top-6 left-0 flex cursor-move items-center gap-1 rounded bg-primary/90 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-primary-foreground shadow"
-              >
-                <GripHorizontal className="size-3 shrink-0" aria-hidden="true" />
-                <span>Di chuyển</span>
-              </div>
-              <Textarea
-                ref={textInputRef}
-                wrap="off"
-                value={textDraft.value}
-                placeholder="Nhập chữ…"
-                aria-label="Nội dung chữ chú thích"
-                onChange={(e) =>
-                  setTextDraft((prev) => (prev ? { ...prev, value: e.target.value } : null))
-                }
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    commitTextDraft();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setTextDraft(null);
-                    setHiddenOpIndex(null);
-                  }
-                }}
-                style={{
-                  width: inlineTextMetrics.width,
-                  height: inlineTextMetrics.height,
-                  fontSize: inlineTextMetrics.fontSize,
-                  lineHeight: inlineTextMetrics.lineHeight,
-                  color: inkColor,
-                  fontFamily: "Inter, system-ui, sans-serif",
-                  fontWeight: 600,
-                  textShadow: "0 1px 2px rgba(0, 0, 0, 0.65), 0 0 2px rgba(0, 0, 0, 0.55)",
-                }}
-                className="min-h-0 resize-none overflow-hidden rounded border border-dashed border-primary/85 bg-transparent px-0.5 py-0 whitespace-pre shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-1 focus-visible:ring-primary/70"
-              />
-            </div>
+            <AnnotationInlineTextEditor
+              textDraft={textDraft}
+              metrics={inlineTextMetrics}
+              inkColor={inkColor}
+              imageSize={imageSize}
+              canvasRef={canvasRef}
+              textInputRef={textInputRef}
+              textDragRef={textDragRef}
+              setTextDraft={setTextDraft}
+              onCommit={commitTextDraft}
+              onCancel={() => {
+                setTextDraft(null);
+                setHiddenOpIndex(null);
+              }}
+            />
           ) : null}
         </div>
 
-        {/* Floating OCR progress & cancel banner */}
-        {ocrLoading ? (
-          <div className="fixed top-16 right-4 z-30 flex items-center gap-3 rounded-xl border border-border bg-popover/95 px-3 py-2 text-xs text-foreground shadow-2xl backdrop-blur-md">
-            <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
-            <span className="tabular-nums">
-              {ocrProgress?.stage === "downloading"
-                ? (() => {
-                    const dlMb = (ocrProgress.downloaded_bytes / (1024 * 1024)).toFixed(1);
-                    if (ocrProgress.total_bytes && ocrProgress.total_bytes > 0) {
-                      const totalMb = (ocrProgress.total_bytes / (1024 * 1024)).toFixed(1);
-                      const pct = Math.min(
-                        100,
-                        Math.round((ocrProgress.downloaded_bytes / ocrProgress.total_bytes) * 100),
-                      );
-                      return `Đang tải model OCR (${ocrProgress.model ?? ""}): ${dlMb}/${totalMb} MB (${pct}%)`;
-                    }
-                    return `Đang tải model OCR (${ocrProgress.model ?? ""}): ${dlMb} MB`;
-                  })()
-                : "Đang nhận diện văn bản..."}
-            </span>
-            <Button type="button" variant="outline" size="xs" onClick={handleCancelOcr}>
-              Hủy
-            </Button>
-          </div>
-        ) : null}
+        <AnnotationOcrPanels
+          ocrLoading={ocrLoading}
+          ocrProgress={ocrProgress}
+          ocrText={ocrText}
+          ocrLinesCount={ocrLines.length}
+          ocrEngine={ocrEngine}
+          onCancelOcr={handleCancelOcr}
+          onCopyOcrText={() => void handleCopyOcrText()}
+          onInsertOcrText={onInsertOcrText}
+          onClearOcr={() => {
+            setOcrText(null);
+            setOcrLines([]);
+          }}
+        />
 
-        {/* Floating OCR result bar / fallback panel */}
-        {ocrText !== null && ocrLines.length > 0 ? (
-          <div className="fixed top-16 right-4 z-30 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-2xl backdrop-blur-md">
-            <span className="text-xs font-medium text-foreground tabular-nums">
-              Đã nhận diện {ocrLines.length} dòng — kéo chuột trên ảnh để bôi đen
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => void handleCopyOcrText()}
-            >
-              <Copy className="mr-1 size-3.5" aria-hidden="true" />
-              Sao chép tất cả
-            </Button>
-            {onInsertOcrText ? (
-              <Button
-                type="button"
-                variant="default"
-                size="xs"
-                onClick={() => {
-                  onInsertOcrText(ocrText);
-                  useUIStore.getState().showToast("Đã chèn văn bản vào tin nhắn.", "info");
-                }}
-              >
-                <CornerDownLeft className="mr-1 size-3.5" aria-hidden="true" />
-                Chèn tất cả
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Đóng lớp kết quả OCR"
-              onClick={() => {
-                setOcrText(null);
-                setOcrLines([]);
-              }}
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
-        ) : ocrText !== null ? (
-          <div className="fixed top-16 right-4 z-30 flex w-80 max-w-[92vw] flex-col gap-2 rounded-xl border border-border bg-popover/95 p-3 shadow-2xl backdrop-blur-md">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-foreground">
-                Văn bản đã nhận diện{ocrEngine ? ` (${ocrEngine})` : ""}
-              </div>
-              <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={() => void handleCopyOcrText()}
-                >
-                  <Copy className="mr-1 size-3.5" aria-hidden="true" />
-                  Sao chép
-                </Button>
-                {onInsertOcrText ? (
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="xs"
-                    onClick={() => {
-                      onInsertOcrText(ocrText);
-                      useUIStore.getState().showToast("Đã chèn văn bản vào tin nhắn.", "info");
-                    }}
-                  >
-                    <CornerDownLeft className="mr-1 size-3.5" aria-hidden="true" />
-                    Chèn
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Đóng khung kết quả OCR"
-                  onClick={() => {
-                    setOcrText(null);
-                    setOcrLines([]);
-                  }}
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                </Button>
-              </div>
-            </div>
-            <Textarea
-              readOnly
-              value={ocrText}
-              rows={4}
-              aria-label="Văn bản nhận diện từ OCR"
-              className="max-h-40 resize-none bg-background text-xs select-text"
-            />
-          </div>
-        ) : null}
-
-        {/* Floating bottom tool dock */}
-        <div className="fixed bottom-4 left-1/2 z-20 flex max-w-[96vw] -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-popover/90 px-3 py-1.5 shadow-2xl backdrop-blur-md">
-          <div className="flex items-center gap-0.5">
-            {TOOL_ITEMS.map(({ id, label, shortcut, Icon }) => (
-              <Tooltip key={id}>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant={tool === id ? "default" : "ghost"}
-                      size="icon-sm"
-                      aria-label={`${label} (${shortcut})`}
-                      onClick={() => setTool(id)}
-                    >
-                      <Icon className="size-4" aria-hidden="true" />
-                    </Button>
-                  }
-                />
-                <TooltipContent>
-                  {label} ({shortcut})
-                </TooltipContent>
-              </Tooltip>
-            ))}
-          </div>
-
-          <Separator orientation="vertical" className="mx-0.5 h-5" />
-
-          {/* Color swatches + custom color picker */}
-          <div className="flex items-center gap-1">
-            {ANNOTATION_INK_SWATCHES.map((swatch) => (
-              <Tooltip key={swatch.id}>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Màu ${swatch.label}`}
-                      className={
-                        inkColor === swatch.hex
-                          ? "h-6 w-6 rounded-full p-0.5 ring-2 ring-primary ring-offset-1 ring-offset-background"
-                          : "h-6 w-6 rounded-full p-0.5"
-                      }
-                      onClick={() => setInkColor(swatch.hex)}
-                    >
-                      <span
-                        className="block h-4 w-4 rounded-full border border-border"
-                        style={{ backgroundColor: swatch.hex }}
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  }
-                />
-                <TooltipContent>{swatch.label}</TooltipContent>
-              </Tooltip>
-            ))}
-            <Input
-              type="color"
-              title="Chọn màu tùy ý"
-              aria-label="Chọn màu tùy ý"
-              value={inkColor}
-              onChange={(e) => setInkColor(e.target.value)}
-              className="h-6 w-7 cursor-pointer rounded-full border border-border bg-background/60 p-0.5"
-            />
-          </div>
-
-          <Separator orientation="vertical" className="mx-0.5 h-5" />
-
-          {/* Dynamic size slider & numeric input */}
-          <div className="flex items-center gap-2">
-            <span className="text-xs whitespace-nowrap text-muted-foreground">
-              {activeSizeControl.label}
-            </span>
-            <Slider
-              aria-label={activeSizeControl.label}
-              min={activeSizeControl.min}
-              max={activeSizeControl.max}
-              value={[activeSizeControl.value]}
-              onValueChange={(nextVal) => {
-                const v: unknown = Array.isArray(nextVal) ? nextVal[0] : nextVal;
-                if (typeof v === "number" && Number.isFinite(v)) {
-                  activeSizeControl.onChange(v);
-                }
-              }}
-              className="w-24"
-            />
-            <div className="flex items-center gap-1">
-              <Input
-                type="number"
-                aria-label={`${activeSizeControl.label} (px)`}
-                min={activeSizeControl.min}
-                max={activeSizeControl.max}
-                value={activeSizeControl.value}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isFinite(n)) {
-                    activeSizeControl.onChange(
-                      Math.min(
-                        Math.max(Math.round(n), activeSizeControl.min),
-                        activeSizeControl.max,
-                      ),
-                    );
-                  }
-                }}
-                className="h-6 w-11 [appearance:textfield] border-border/60 bg-muted/60 px-1 text-center text-xs text-foreground tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              />
-              <span className="text-[11px] text-muted-foreground">px</span>
-            </div>
-          </div>
-
-          <Separator orientation="vertical" className="mx-0.5 h-5" />
-
-          <div className="flex items-center gap-0.5">
-            {selectedOpIndex !== null ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Xóa đối tượng đã chọn (Delete)"
-                      className="text-destructive hover:bg-destructive/15"
-                      onClick={() => {
-                        setHistory((prev) => removeOpAt(prev, selectedOpIndex));
-                        setSelectedOpIndex(null);
-                      }}
-                    >
-                      <Trash2 className="size-4" aria-hidden="true" />
-                    </Button>
-                  }
-                />
-                <TooltipContent>Xóa đối tượng đã chọn (Delete)</TooltipContent>
-              </Tooltip>
-            ) : null}
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Hoàn tác (Ctrl+Z)"
-                    disabled={!canUndo(history)}
-                    onClick={() => {
-                      setSelectedOpIndex(null);
-                      setHistory((prev) => undoOp(prev));
-                    }}
-                  >
-                    <Undo2 className="size-4" aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Hoàn tác (Ctrl+Z)</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Làm lại (Ctrl+Y)"
-                    disabled={!canRedo(history)}
-                    onClick={() => {
-                      setSelectedOpIndex(null);
-                      setHistory((prev) => redoOp(prev));
-                    }}
-                  >
-                    <Redo2 className="size-4" aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Làm lại (Ctrl+Y)</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Đặt lại nét vẽ"
-                    disabled={!canUndo(history) && !canRedo(history)}
-                    onClick={() => {
-                      setSelectedOpIndex(null);
-                      setHistory((prev) => resetHistory(prev));
-                    }}
-                  >
-                    <RotateCcw className="size-4" aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Đặt lại nét vẽ</TooltipContent>
-            </Tooltip>
-          </div>
-        </div>
+        <AnnotationEditorDock
+          tool={tool}
+          onSelectTool={setTool}
+          inkColor={inkColor}
+          onSelectInkColor={setInkColor}
+          strokeWidth={strokeWidth}
+          onStrokeWidthChange={setStrokeWidth}
+          highlighterWidth={highlighterWidth}
+          onHighlighterWidthChange={setHighlighterWidth}
+          fontSize={fontSize}
+          onFontSizeChange={setFontSize}
+          calloutSize={calloutSize}
+          onCalloutSizeChange={setCalloutSize}
+          blurBlockSize={blurBlockSize}
+          onBlurBlockSizeChange={setBlurBlockSize}
+          selectedOpIndex={selectedOpIndex}
+          history={history}
+          onDeleteSelected={() => {
+            if (selectedOpIndex === null) return;
+            setHistory((prev) => removeOpAt(prev, selectedOpIndex));
+            setSelectedOpIndex(null);
+          }}
+          onUndo={() => {
+            setSelectedOpIndex(null);
+            setHistory((prev) => undoOp(prev));
+          }}
+          onRedo={() => {
+            setSelectedOpIndex(null);
+            setHistory((prev) => redoOp(prev));
+          }}
+          onReset={() => {
+            setSelectedOpIndex(null);
+            setHistory((prev) => resetHistory(prev));
+          }}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -83,6 +83,8 @@ pub const BACKUP_GET_METADATA: u16 = 632;
 pub const BACKUP_SIGNAL_RESTORE: u16 = 633;
 pub const BACKUP_GET_CONFIGS: u16 = 634;
 pub const GET_IN_APP_PAYMENT_LINK: u16 = 701;
+pub const E2EE_MSG_11_PC_SF_ID: u16 = 713;
+pub const E2EE_MSG_11_WEB_SF_ID: u16 = 715;
 pub const GET_MEDIA_UPLOAD_URL: u16 = 800;
 pub const MAX_CONNECTION: u16 = 3000;
 
@@ -172,8 +174,13 @@ pub const fn cmd_name(cmd: u16) -> Option<&'static str> {
         BACKUP_SIGNAL_RESTORE => "BACKUP_SIGNAL_RESTORE",
         BACKUP_GET_CONFIGS => "BACKUP_GET_CONFIGS",
         GET_IN_APP_PAYMENT_LINK => "GET_IN_APP_PAYMENT_LINK",
+        E2EE_MSG_11_PC_SF_ID => "E2EE_MSG_11_PC_SF_ID",
+        E2EE_MSG_11_WEB_SF_ID => "E2EE_MSG_11_WEB_SF_ID",
         GET_MEDIA_UPLOAD_URL => "GET_MEDIA_UPLOAD_URL",
         MAX_CONNECTION => "MAX_CONNECTION",
+        CLOSE_READ_MAX_CONNECTION => "CLOSE_READ_MAX_CONNECTION",
+        CLOSE_NOT_FOUND_WORKER => "CLOSE_NOT_FOUND_WORKER",
+        CLOSE_KICK_CONNECTION => "CLOSE_KICK_CONNECTION",
         _ => return None,
     })
 }
@@ -187,6 +194,15 @@ mod tests {
         assert_eq!(cmd_name(AUTHEN), Some("AUTHEN"));
         assert_eq!(cmd_name(E2EE_SUBMIT_BUNDLE), Some("E2EE_SUBMIT_BUNDLE"));
         assert_eq!(cmd_name(SYNC_MESSAGE_REQUEST), Some("SYNC_MESSAGE_REQUEST"));
+        assert_eq!(cmd_name(E2EE_MSG_11_PC_SF_ID), Some("E2EE_MSG_11_PC_SF_ID"));
+        assert_eq!(
+            cmd_name(E2EE_MSG_11_WEB_SF_ID),
+            Some("E2EE_MSG_11_WEB_SF_ID")
+        );
+        assert_eq!(
+            cmd_name(CLOSE_READ_MAX_CONNECTION),
+            Some("CLOSE_READ_MAX_CONNECTION")
+        );
         assert_eq!(cmd_name(9999), None);
     }
 }

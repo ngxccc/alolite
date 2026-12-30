@@ -2,9 +2,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::builder::{command_exists, run_capture, run_checked, BuildContext};
+use crate::builder::{command_exists, run_capture, run_checked, BuildContext, CpuProfile};
 use crate::linux::{
-    appimage_filename, deb_filename, rpm_filename, tarball_filename, PackageFormat,
+    appimage_filename, deb_filename, rpm_filename, tarball_dir_name, tarball_filename,
+    PackageFormat,
 };
 
 pub fn run_verify(ctx: &BuildContext, format: PackageFormat) -> Result<(), String> {
@@ -16,8 +17,11 @@ pub fn run_verify(ctx: &BuildContext, format: PackageFormat) -> Result<(), Strin
 
     match format {
         PackageFormat::All => {
-            verify_deb(&ctx.dist_dir.join(deb_filename(&ctx.version)), &ctx.version)?;
-            let rpm_path = ctx.dist_dir.join(rpm_filename(&ctx.version));
+            verify_deb(
+                &ctx.dist_dir.join(deb_filename(&ctx.version, ctx.profile)),
+                &ctx.version,
+            )?;
+            let rpm_path = ctx.dist_dir.join(rpm_filename(&ctx.version, ctx.profile));
             if rpm_path.is_file() {
                 verify_rpm(&rpm_path)?;
             } else if !command_exists("rpmbuild") {
@@ -28,25 +32,38 @@ pub fn run_verify(ctx: &BuildContext, format: PackageFormat) -> Result<(), Strin
                     rpm_path.display()
                 ));
             }
-            verify_appimage(&ctx.dist_dir.join(appimage_filename(&ctx.version)))?;
+            verify_appimage(
+                &ctx.dist_dir
+                    .join(appimage_filename(&ctx.version, ctx.profile)),
+            )?;
             verify_tarball(
-                &ctx.dist_dir.join(tarball_filename(&ctx.version)),
+                &ctx.dist_dir
+                    .join(tarball_filename(&ctx.version, ctx.profile)),
                 &ctx.version,
+                ctx.profile,
             )?;
         }
         PackageFormat::Deb => {
-            verify_deb(&ctx.dist_dir.join(deb_filename(&ctx.version)), &ctx.version)?;
+            verify_deb(
+                &ctx.dist_dir.join(deb_filename(&ctx.version, ctx.profile)),
+                &ctx.version,
+            )?;
         }
         PackageFormat::Rpm => {
-            verify_rpm(&ctx.dist_dir.join(rpm_filename(&ctx.version)))?;
+            verify_rpm(&ctx.dist_dir.join(rpm_filename(&ctx.version, ctx.profile)))?;
         }
         PackageFormat::AppImage => {
-            verify_appimage(&ctx.dist_dir.join(appimage_filename(&ctx.version)))?;
+            verify_appimage(
+                &ctx.dist_dir
+                    .join(appimage_filename(&ctx.version, ctx.profile)),
+            )?;
         }
         PackageFormat::Tarball => {
             verify_tarball(
-                &ctx.dist_dir.join(tarball_filename(&ctx.version)),
+                &ctx.dist_dir
+                    .join(tarball_filename(&ctx.version, ctx.profile)),
                 &ctx.version,
+                ctx.profile,
             )?;
         }
     }
@@ -112,11 +129,11 @@ pub fn verify_metainfo(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn verify_tarball(path: &Path, version: &str) -> Result<(), String> {
+pub fn verify_tarball(path: &Path, version: &str, profile: CpuProfile) -> Result<(), String> {
     ensure_non_empty_file(path)?;
     let output = run_capture(Command::new("tar").arg("-tzf").arg(path), "tar -tzf")?;
     let listing = String::from_utf8_lossy(&output.stdout);
-    let prefix = format!("alolite-{version}-linux-x86_64");
+    let prefix = tarball_dir_name(version, profile);
 
     for entry in [
         "alolite-mcp",
@@ -280,21 +297,62 @@ mod tests {
         )
         .map_err(|err| format!("failed to write stub desktop: {err}"))?;
 
-        let ctx = BuildContext {
-            root,
-            dist_dir,
-            version: "0.0.0-test".to_owned(),
-            target_release_dir: target_release,
-        };
+        for profile in [
+            CpuProfile::Default,
+            CpuProfile::LegacyV2,
+            CpuProfile::ModernV3,
+        ] {
+            let ctx = BuildContext {
+                root: root.clone(),
+                dist_dir: dist_dir.clone(),
+                version: "0.0.0-test".to_owned(),
+                profile,
+                target_release_dir: target_release.clone(),
+            };
 
-        let tarball = package_tarball(&ctx)?;
-        verify_tarball(&tarball, &ctx.version)?;
+            let tarball = package_tarball(&ctx)?;
+            verify_tarball(&tarball, &ctx.version, profile)?;
 
-        if command_exists("dpkg-deb") {
-            let deb = package_deb(&ctx)?;
-            verify_deb(&deb, &ctx.version)?;
+            if command_exists("dpkg-deb") {
+                let deb = package_deb(&ctx)?;
+                verify_deb(&deb, &ctx.version)?;
+            }
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn cpu_profile_parsing_and_rustflags_merge() -> Result<(), String> {
+        use crate::builder::merge_rustflags;
+
+        assert_eq!(CpuProfile::parse("default")?, CpuProfile::Default);
+        assert_eq!(CpuProfile::parse("x86-64-v2")?, CpuProfile::LegacyV2);
+        assert_eq!(CpuProfile::parse("release-legacy")?, CpuProfile::LegacyV2);
+        assert_eq!(CpuProfile::parse("x86-64-v3")?, CpuProfile::ModernV3);
+        assert_eq!(CpuProfile::parse("release-v3")?, CpuProfile::ModernV3);
+        assert!(CpuProfile::parse("invalid").is_err());
+
+        assert_eq!(
+            merge_rustflags(Some("-D warnings"), CpuProfile::ModernV3.rustflags_cpu()).as_deref(),
+            Some("-D warnings -C target-cpu=x86-64-v3")
+        );
+        assert_eq!(
+            merge_rustflags(None, CpuProfile::LegacyV2.rustflags_cpu()).as_deref(),
+            Some("-C target-cpu=x86-64-v2")
+        );
+        assert_eq!(
+            tarball_filename("1.2.3", CpuProfile::LegacyV2),
+            "alolite-1.2.3-linux-x86_64-v2.tar.gz"
+        );
+        assert_eq!(
+            deb_filename("1.2.3", CpuProfile::ModernV3),
+            "alolite_1.2.3_amd64-v3.deb"
+        );
+        assert_eq!(
+            appimage_filename("1.2.3", CpuProfile::ModernV3),
+            "alolite-1.2.3-x86_64-v3.AppImage"
+        );
         Ok(())
     }
 }

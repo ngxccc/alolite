@@ -1,4 +1,4 @@
-# API, IPC, and error handling standards
+# API, IPC, error handling standards
 
 This project is a client, not a server. Its external and internal boundaries are:
 
@@ -15,7 +15,7 @@ Local filesystem persistence lives in `crates/alolite-core/src/storage/` and `cr
 ## 1. Outbound HTTP conventions
 
 - **Hosts come from `crates/alolite-core/src/protocol/endpoints.rs` only.** No literal `*.zalo.me` or `*.zaloapp.com` URLs elsewhere.
-- **Command IDs and paths belong in `crates/alolite-core/src/protocol/registry/`.** Invoke via `Session::api_get` or `Session::api_post`; reuse `crates/alolite-core/src/protocol/wire.rs` for JSON unwrapping, `group_` stripping, and control flattening.
+- **Command registry paths (`crates/alolite-core/src/protocol/registry/`).** Invoke via `Session::api_get` or `Session::api_post`; reuse `crates/alolite-core/src/protocol/wire.rs` for JSON unwrapping, `group_` stripping, and control flattening.
 - **Every request follows one path.** Build params, apply `ParamCipher v2` (`param_cipher.rs`), compute `signkey` (`crypto.rs`), attach session cookies, and send.
 - **No ad-hoc `reqwest::Client` per call.** Reuse the shared client so cookies and TLS config stay consistent.
 - **Timeouts are explicit.** Set a timeout on every request; avoid unbounded awaits.
@@ -65,7 +65,7 @@ Rules:
 
 ---
 
-## 3. Retry and backoff
+## 3. Retry backoff
 
 - Retry only `Network` and `RateLimit` categories.
 - Exponential backoff with jitter: `250ms`, `500ms`, `1s`, `2s`, capped at 8s, max 4 attempts.
@@ -95,7 +95,7 @@ Rules:
 
 ---
 
-## 6. UI and worker IPC
+## 6. Worker IPC
 
 - The UI thread sends `WorkerCmd` and renders `WorkerEvent`; it never performs I/O (INV-3).
 - One command variant maps to one user intent. Do not add a generic `Do(String)` escape hatch.
@@ -113,7 +113,7 @@ Rules:
 
 ---
 
-## 8. Two-tier architecture and code as SSOT
+## 8. Two-tier SSOT architecture
 
 AloLite separates upstream server wire responses from in-process frontend IPC:
 
@@ -124,7 +124,7 @@ AloLite separates upstream server wire responses from in-process frontend IPC:
 - **Documentation.** HTTP and WebSocket wire schemas and sanitized JSON references live in `re-notes/specs/*.md`, with the command catalog in `re-notes/specs/command-registry.md` and index in `re-notes/README.md`. Source comments follow `docs/standards/code-comment-taxonomy.md`. Upstream schemas stay excluded from public AloLite web documentation per `docs/standards/compliance-and-ip.md`.
 - **Isolation.** The UI thread and frontend React code never see or parse raw Zalo wire payloads.
 
-### Tier 2: frontend IPC and state contracts (`core/ipc/` and `apps/desktop`)
+### Tier 2: frontend IPC contracts (`core/ipc/`, `apps/desktop`)
 
 - **Audience.** Desktop frontend engineers working in `apps/desktop/` (React and TypeScript).
 - **SSOT.** Rust IPC event projection `CoreEventDto` and snapshot `CoreBootstrapSnapshot`.

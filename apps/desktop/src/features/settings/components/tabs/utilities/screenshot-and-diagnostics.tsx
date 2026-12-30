@@ -5,6 +5,7 @@ import { LogCleanupPanel } from "@/shared/components/log-cleanup-panel";
 import { Button } from "@/shared/ui/button";
 import { useUIStore } from "@/stores";
 import { RowDivider, SectionHeading, SettingCard, SwitchRow } from "../../primitives";
+import { CaptureDelayControls } from "./capture-delay-controls";
 
 export function ScreenshotSection() {
   const showToast = useUIStore((s) => s.showToast);
@@ -34,6 +35,8 @@ export function ScreenshotSection() {
           checked={screenshotSilentSave}
           onChange={setScreenshotSilentSave}
         />
+        <RowDivider />
+        <CaptureDelayControls />
         {shortcutInfo?.is_wayland && !shortcutInfo.global_shortcut_active ? (
           <>
             <RowDivider />

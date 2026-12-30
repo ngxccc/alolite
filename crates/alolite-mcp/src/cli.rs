@@ -140,8 +140,8 @@ CÁC CỜ LỆNH:\n\
         --before <DATE|ISO>   Chỉ xóa log trước mốc thời gian (vd: 2026-12-01; dùng với --clear-logs)\n\
         --log-types <LIST>    Chọn loại log cần xóa: app,call,crash,diagnostics,dump hoặc all\n\
         --all                 Xóa tất cả 5 loại log (tương đương --log-types all)\n\
-        --dump-http           Lưu gói HTTP đã giải mã vào <data_dir>/logs/dump/ (legacy alias: -d, --dump)\n\
-        --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/logs/dump/ (legacy alias: --dump-raw)\n\n\
+        --dump-http           Lưu gói HTTP đã giải mã vào <data_dir>/logs/dump/\n\
+        --dump-http-raw       Lưu gói HTTP nguyên bản vào <data_dir>/logs/dump/\n\n\
 BIẾN MÔI TRƯỜNG:\n\
     ALOLITE_LOG=<SPEC>               Ví dụ: http:debug,ws:trace,*:warn\n\
     ALOLITE_LOG_FILE=<PATH|auto|1|0> Ghi log ra tệp ('auto'/'1' -> <data_dir>/logs/app/; '0' tắt)\n\

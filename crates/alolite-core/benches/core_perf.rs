@@ -190,6 +190,10 @@ fn sample_stored_message(thread_id: &str, idx: usize, ts: i64) -> StoredMessage 
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Benchmark runner orchestrates all core performance scenarios sequentially"
+)]
 fn run_suite(
     quick: bool,
     task_filter: Option<&str>,

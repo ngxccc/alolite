@@ -1,4 +1,4 @@
-# Security and cryptography standards
+# Security cryptography standards
 
 This threat model covers a local desktop client holding a live Zalo session. The main risks are credential leakage, session theft, and protocol misuse.
 
@@ -30,14 +30,14 @@ This threat model covers a local desktop client holding a live Zalo session. The
 
 ## 4. Cryptography rules
 
-- **AES-CBC with PKCS#7 and a zero IV.** Match the Zalo `params` server contract verbatim. Never invent cipher flows (`INV-1`, and the server rejects invalid payloads with `18060`).
+- **AES-CBC with PKCS#7 zero IV.** Match the Zalo `params` server contract verbatim. Never invent cipher flows (`INV-1`, and the server rejects invalid payloads with `18060`).
 - **AES-GCM.** Use a fresh CSPRNG nonce per local at-rest payload, and never reuse a nonce.
 - **MD5.** Use MD5 only for `signkey` protocol compatibility, never for passwords or integrity checks.
 - **Randomness.** Generate IDs, salts, and nonces from an OS CSPRNG (`getrandom` or `OsRng`), never from time-seeded PRNGs.
 - **Secret comparison.** Compare MACs, hashes, and tokens in constant time with `subtle`, never with `==`.
 - **Crypto changes.** Any cryptography change requires an ADR in `docs/adr/` and a known-answer test.
 
-## 5. Input and content safety
+## 5. Input content safety
 
 Treat messages, names, stickers, link previews, filenames, and raw JSON as untrusted:
 
@@ -46,20 +46,20 @@ Treat messages, names, stickers, link previews, filenames, and raw JSON as untru
 - Parse and allowlist URL schemes before opening.
 - Write files only under app-owned directories with sanitized names.
 
-## 6. Logging and telemetry
+## 6. Logging telemetry
 
 - Log only identifiers (`thread_id`, `msg_id`) and `error_code`. Never log secrets, phone numbers, or message bodies.
 - Truncate raw payloads with `truncate(&text, 200)` and redact known secret fields before logging.
 - Keep logs local. Do not add remote telemetry without an ADR and explicit user consent.
 
-## 7. Dependencies and supply chain
+## 7. Supply chain dependencies
 
 - `cargo deny check`, invoked via `make deny` and in CI, must pass with no vulnerable, yanked, banned, or disallowed-license crates.
 - Enforce `rustls` over native TLS (`openssl` and `native-tls` are banned in `deny.toml`).
 - Commit `Cargo.lock` and review lockfile diffs in PRs.
 - Include a one-line justification in the PR for any new crypto, network, or parsing crate, and reject crates that make outbound network requests.
 
-## 8. Release and distribution
+## 8. Release distribution
 
 - Build release artifacts only in CI from tagged commits. Never publish local unsigned binaries.
 - Never embed credentials, dev tokens, or debug endpoints in release builds.

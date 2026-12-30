@@ -11,15 +11,12 @@ import {
   Bell,
   BellOff,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ClipboardList,
   FileText,
   Loader2,
-  MoreHorizontal,
   Pencil,
   Pin,
-  Search,
   Settings,
   Trash2,
   UserCheck,
@@ -31,7 +28,8 @@ import {
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
 import { AddGroupMembersDialog } from "./add-group-members-dialog";
 import { GroupManagePanel } from "./group-manage-panel";
-import { GroupRoleKeyBadge, GroupRoleLabel } from "@/shared/ui/group-role-badge";
+import { InfoDrawerMediaView, MediaThumbCell } from "./info-drawer-media-view";
+import { InfoDrawerMembersView } from "./info-drawer-members-view";
 import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
@@ -53,19 +51,13 @@ import {
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
 import { Input } from "@/shared/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { cn } from "cn";
-import { foldVnSearch, jxlToJpgUrl } from "@/shared/utils/text";
-import type { ChatMessage } from "@/shared/types/ipc.generated";
 import {
   useAuthStore,
   useChatStore,
   useContactsStore,
-  useMediaUrl,
   useSettingsStore,
   useUIStore,
-  type ImageViewerState,
-  type InfoDrawerMediaTab,
   deleteThreadWithFeedback,
   openSafeExternalUrl,
 } from "@/stores";
@@ -107,48 +99,6 @@ function SectionHeader({
   );
 }
 
-function MediaThumbCell({
-  msg,
-  onOpen,
-}: {
-  msg: ChatMessage;
-  onOpen: (viewer: ImageViewerState) => void;
-}) {
-  const key = `img_${msg.id || msg.ts}`;
-  const cachedThumb = useMediaUrl(key);
-  const fullUrl = msg.link_url ?? msg.link_thumb ?? "";
-  const thumbSrc = cachedThumb || jxlToJpgUrl(msg.link_thumb ?? msg.link_url ?? "");
-
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      onClick={() =>
-        onOpen({
-          texKey: key,
-          fullUrl,
-          title: msg.link_title || "Hình ảnh",
-          sender: msg.sender,
-          time: msg.time,
-        })
-      }
-      className="aspect-square h-auto w-full overflow-hidden rounded border border-border bg-muted p-0 text-xs text-muted-foreground hover:opacity-90"
-    >
-      {thumbSrc ? (
-        <img
-          src={thumbSrc}
-          alt="Ảnh"
-          loading="lazy"
-          decoding="async"
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <div className="flex h-full items-center justify-center">Ảnh</div>
-      )}
-    </Button>
-  );
-}
-
 export function InfoDrawer() {
   const thread = useChatStore((s) =>
     s.selectedThreadId ? s.threadsById[s.selectedThreadId] : undefined,
@@ -172,18 +122,12 @@ export function InfoDrawer() {
   const [photosExpanded, setPhotosExpanded] = useState(true);
   const [filesExpanded, setFilesExpanded] = useState(true);
   const [linksExpanded, setLinksExpanded] = useState(true);
-  const [memberQuery, setMemberQuery] = useState("");
   const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [groupNameDraft, setGroupNameDraft] = useState("");
   const [renamingGroup, setRenamingGroup] = useState(false);
-  const [memberActionConfirm, setMemberActionConfirm] = useState<{
-    kind: "kick" | "owner";
-    memberId: string;
-    memberName: string;
-  } | null>(null);
 
   const threadId = thread?.id;
   useEffect(() => {
@@ -191,14 +135,11 @@ export function InfoDrawer() {
     setDeleteConfirmOpen(false);
     setAddMembersOpen(false);
     setRenameDialogOpen(false);
-    setMemberActionConfirm(null);
-    setMemberQuery("");
     setInfoDrawerView("main");
   }, [threadId, setInfoDrawerView]);
 
   useEffect(() => {
     if (!infoDrawerOpen) {
-      setMemberQuery("");
       setInfoDrawerView("main");
     }
   }, [infoDrawerOpen, setInfoDrawerView]);
@@ -335,16 +276,6 @@ export function InfoDrawer() {
     </div>
   );
 
-  const foldedMemberQuery = foldVnSearch(memberQuery.trim());
-  const filteredMembers = thread.presentation.members.filter((m) => {
-    if (!foldedMemberQuery) return true;
-    const displayName = m.id === currentUin ? "Bạn" : m.name || m.id;
-    return (
-      foldVnSearch(displayName).includes(foldedMemberQuery) ||
-      foldVnSearch(m.id).includes(foldedMemberQuery)
-    );
-  });
-
   if (infoDrawerView === "board") {
     if (thread.is_group) {
       return <GroupBoardPanel thread={thread} onBack={() => setInfoDrawerView("main")} />;
@@ -372,394 +303,30 @@ export function InfoDrawer() {
   }
 
   if (infoDrawerView === "members" && thread.is_group) {
-    const handleToggleAdmin = async (memberId: string, isCurrentlyAdmin: boolean) => {
-      try {
-        if (isCurrentlyAdmin) {
-          await getIpcClient().removeGroupAdmin(thread.id, memberId);
-          showToast("Đã gỡ quyền phó nhóm", "success");
-        } else {
-          await getIpcClient().addGroupAdmin(thread.id, memberId);
-          showToast("Đã chỉ định phó nhóm", "success");
-        }
-      } catch (err) {
-        showToast(formatIpcError(err), "error");
-      }
-    };
-
-    const handleConfirmMemberAction = async () => {
-      if (!memberActionConfirm) return;
-      const target = memberActionConfirm;
-      setMemberActionConfirm(null);
-      try {
-        if (target.kind === "kick") {
-          await getIpcClient().removeGroupMember(thread.id, target.memberId);
-          showToast(`Đã mời ${target.memberName} ra khỏi nhóm`, "success");
-        } else {
-          await getIpcClient().changeGroupOwner(thread.id, target.memberId);
-          showToast(`Đã chuyển quyền trưởng nhóm cho ${target.memberName}`, "success");
-        }
-      } catch (err) {
-        showToast(formatIpcError(err), "error");
-      }
-    };
-
     return (
-      <aside
-        aria-label="Thành viên nhóm"
-        className="fixed inset-y-0 right-0 z-40 flex h-full w-75 shrink-0 flex-col border-l border-border bg-background/95 text-foreground shadow-xl backdrop-blur-xs lg:static lg:bg-muted/20 lg:shadow-none"
-      >
-        <div className="relative flex h-16 shrink-0 items-center justify-center border-b border-border px-4">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Quay lại thông tin nhóm"
-            onClick={() => setInfoDrawerView("main")}
-            className="absolute left-3 h-7 w-7 text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ChevronLeft className="h-4.5 w-4.5" aria-hidden="true" />
-          </Button>
-          <span className="text-sm font-semibold text-foreground">Thành viên</span>
-        </div>
-
-        <div className="flex flex-col gap-2.5 border-b border-border px-4 py-3">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => setAddMembersOpen(true)}
-            className="h-8 w-full justify-center gap-1.5 text-xs font-medium"
-          >
-            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Thêm thành viên</span>
-          </Button>
-          <div className="flex items-center justify-between text-xs font-semibold text-foreground">
-            <span>Danh sách thành viên ({memberCount})</span>
-          </div>
-          <div className="flex h-8 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:ring-1 focus-within:ring-ring">
-            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <Input
-              type="text"
-              aria-label="Tìm kiếm thành viên"
-              value={memberQuery}
-              onChange={(e) => setMemberQuery(e.target.value)}
-              placeholder="Tìm kiếm thành viên"
-              // hygiene-allow: parent-focus-within
-              className="h-full w-full border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0 dark:bg-transparent"
-            />
-            {memberQuery ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Xóa tìm kiếm thành viên"
-                onClick={() => setMemberQuery("")}
-                className="h-4 w-4 p-0 text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-3 w-3" aria-hidden="true" />
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-2 py-2">
-          {filteredMembers.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">
-              Không tìm thấy thành viên phù hợp
-            </p>
-          ) : (
-            <div className="flex flex-col gap-0.5">
-              {filteredMembers.map((m) => {
-                const isSelf = Boolean(currentUin && m.id === currentUin);
-                const status = friendStatusMap[m.id];
-                const displayName = isSelf ? "Bạn" : m.name || m.id;
-                const role = getGroupMemberRole(thread, m.id);
-                const canKick =
-                  !isSelf && (myRole === "owner" || (myRole === "admin" && role === "member"));
-                const canManageRole = !isSelf && myRole === "owner";
-
-                return (
-                  <div
-                    key={m.id}
-                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-accent/40"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <div className="relative shrink-0">
-                        <UserAvatar id={m.id} name={displayName} avatarUrl={m.avatar} size={36} />
-                        <GroupRoleKeyBadge
-                          role={role}
-                          className="absolute -right-0.5 -bottom-0.5"
-                        />
-                      </div>
-                      <div className="flex min-w-0 flex-col">
-                        <span className="truncate text-sm font-medium text-foreground">
-                          {displayName}
-                        </span>
-                        <GroupRoleLabel role={role} />
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!isSelf && status === "Stranger" ? (
-                        <Button
-                          type="button"
-                          variant="default"
-                          size="xs"
-                          onClick={() => void getIpcClient().addFriend(m.id, displayName)}
-                          className="h-7 shrink-0 px-2.5 text-xs"
-                        >
-                          Kết bạn
-                        </Button>
-                      ) : !isSelf && status === "OutgoingPending" ? (
-                        <span className="shrink-0 text-[11px] text-muted-foreground">Đã gửi</span>
-                      ) : null}
-                      {canManageRole || canKick ? (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={`Tuỳ chọn cho ${displayName}`}
-                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                              >
-                                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                              </Button>
-                            }
-                          />
-                          <DropdownMenuContent align="end">
-                            {canManageRole ? (
-                              <>
-                                <DropdownMenuItem
-                                  onClick={() => void handleToggleAdmin(m.id, role === "admin")}
-                                >
-                                  {role === "admin" ? "Gỡ quyền phó nhóm" : "Chỉ định làm phó nhóm"}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() =>
-                                    setMemberActionConfirm({
-                                      kind: "owner",
-                                      memberId: m.id,
-                                      memberName: displayName,
-                                    })
-                                  }
-                                >
-                                  Chuyển quyền trưởng nhóm
-                                </DropdownMenuItem>
-                              </>
-                            ) : null}
-                            {canKick ? (
-                              <DropdownMenuItem
-                                className="text-destructive focus:text-destructive"
-                                onClick={() =>
-                                  setMemberActionConfirm({
-                                    kind: "kick",
-                                    memberId: m.id,
-                                    memberName: displayName,
-                                  })
-                                }
-                              >
-                                Mời ra khỏi nhóm
-                              </DropdownMenuItem>
-                            ) : null}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <AddGroupMembersDialog
-          open={addMembersOpen}
-          onOpenChange={setAddMembersOpen}
-          thread={thread}
-        />
-
-        <AlertDialog
-          open={memberActionConfirm !== null}
-          onOpenChange={(open) => {
-            if (!open) setMemberActionConfirm(null);
-          }}
-        >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {memberActionConfirm?.kind === "owner"
-                  ? "Chuyển quyền trưởng nhóm?"
-                  : "Mời thành viên ra khỏi nhóm?"}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {memberActionConfirm?.kind === "owner" ? (
-                  <>
-                    Bạn sẽ chuyển quyền trưởng nhóm cho{" "}
-                    <span className="font-medium text-foreground">
-                      {memberActionConfirm.memberName}
-                    </span>
-                    .
-                  </>
-                ) : (
-                  <>
-                    Bạn có chắc muốn mời{" "}
-                    <span className="font-medium text-foreground">
-                      {memberActionConfirm?.memberName}
-                    </span>{" "}
-                    ra khỏi nhóm?
-                  </>
-                )}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Huỷ</AlertDialogCancel>
-              <AlertDialogAction
-                variant={memberActionConfirm?.kind === "kick" ? "destructive" : "default"}
-                onClick={() => void handleConfirmMemberAction()}
-              >
-                Xác nhận
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </aside>
+      <InfoDrawerMembersView
+        thread={thread}
+        currentUin={currentUin}
+        myRole={myRole}
+        addMembersOpen={addMembersOpen}
+        onAddMembersOpenChange={setAddMembersOpen}
+        onBack={() => setInfoDrawerView("main")}
+      />
     );
   }
 
   if (infoDrawerView === "media") {
     return (
-      <aside
-        aria-label="Kho lưu trữ"
-        className="fixed inset-y-0 right-0 z-40 flex h-full w-75 shrink-0 flex-col border-l border-border bg-background/95 text-foreground shadow-xl backdrop-blur-xs lg:static lg:bg-muted/20 lg:shadow-none"
-      >
-        <div className="relative flex h-16 shrink-0 items-center justify-center border-b border-border px-4">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Quay lại thông tin hội thoại"
-            onClick={() => setInfoDrawerView("main")}
-            className="absolute left-3 h-7 w-7 text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ChevronLeft className="h-4.5 w-4.5" aria-hidden="true" />
-          </Button>
-          <span className="text-sm font-semibold text-foreground">Kho lưu trữ</span>
-        </div>
-
-        <Tabs
-          value={infoDrawerMediaTab}
-          onValueChange={(v) => setInfoDrawerView("media", v as InfoDrawerMediaTab)}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          <div className="border-b border-border px-3">
-            <TabsList variant="line" className="grid h-auto w-full grid-cols-3 p-0">
-              <TabsTrigger
-                value="photos"
-                className="rounded-none py-2 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
-              >
-                Ảnh ({sharedPhotos.length})
-              </TabsTrigger>
-              <TabsTrigger
-                value="files"
-                className="rounded-none py-2 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
-              >
-                File ({sharedFiles.length})
-              </TabsTrigger>
-              <TabsTrigger
-                value="links"
-                className="rounded-none py-2 text-xs font-medium after:bg-primary group-data-[orientation=horizontal]/tabs:after:bottom-0"
-              >
-                Link ({sharedLinks.length})
-              </TabsTrigger>
-            </TabsList>
-          </div>
-
-          <TabsContent value="photos" className="mt-0 flex-1 overflow-y-auto p-3">
-            {sharedPhotos.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">Chưa có hình ảnh nào</p>
-            ) : (
-              <div className="grid grid-cols-3 gap-1.5">
-                {sharedPhotos.map((m) => (
-                  <MediaThumbCell
-                    key={`img_${m.id || m.ts}`}
-                    msg={m}
-                    onOpen={setImageViewerState}
-                  />
-                ))}
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="files" className="mt-0 flex-1 overflow-y-auto p-3">
-            {sharedFiles.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                Chưa có file nào được chia sẻ
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {sharedFiles.map((m) => (
-                  <div
-                    key={m.id || m.ts}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-background p-2"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate text-xs font-medium text-foreground">
-                        {m.link_title || m.text || "Tập tin"}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                      {m.time}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="links" className="mt-0 flex-1 overflow-y-auto p-3">
-            {sharedLinks.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
-                Chưa có liên kết nào được chia sẻ
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {sharedLinks.map((m) => {
-                  const linkUrl = m.link_url?.trim() ?? "";
-                  const sourceKey = `drawer:${m.id || m.ts}`;
-                  const isScanning = Boolean(linkUrl && scanningExternalUrl === sourceKey);
-                  return (
-                    <Button
-                      key={m.id || m.ts}
-                      type="button"
-                      variant="ghost"
-                      disabled={!linkUrl || isScanning}
-                      aria-busy={isScanning}
-                      onClick={() => linkUrl && void openSafeExternalUrl(linkUrl, sourceKey)}
-                      className="flex h-auto w-full flex-col items-start gap-0.5 rounded-md border border-border bg-background p-2 text-left font-normal transition-colors hover:bg-accent"
-                    >
-                      <span className="w-full truncate text-xs font-medium text-foreground">
-                        {m.link_title || linkUrl}
-                      </span>
-                      <span className="flex w-full items-center gap-1 truncate text-[11px] text-muted-foreground">
-                        {isScanning ? (
-                          <>
-                            <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
-                            <span>Đang kiểm tra an toàn liên kết…</span>
-                          </>
-                        ) : (
-                          linkUrl
-                        )}
-                      </span>
-                    </Button>
-                  );
-                })}
-              </div>
-            )}
-          </TabsContent>
-        </Tabs>
-      </aside>
+      <InfoDrawerMediaView
+        activeTab={infoDrawerMediaTab}
+        sharedPhotos={sharedPhotos}
+        sharedFiles={sharedFiles}
+        sharedLinks={sharedLinks}
+        scanningExternalUrl={scanningExternalUrl}
+        onTabChange={(tab) => setInfoDrawerView("media", tab)}
+        onOpenImage={setImageViewerState}
+        onBack={() => setInfoDrawerView("main")}
+      />
     );
   }
 
