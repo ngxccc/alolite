@@ -5,6 +5,7 @@ pub mod adaptive_preset;
 pub mod assembler;
 pub mod constants;
 pub mod h264;
+pub mod hevc;
 pub mod hub;
 pub mod mf_camera;
 pub mod mf_h264;
